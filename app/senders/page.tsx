@@ -8,6 +8,9 @@ import SenderModal from "@/components/SenderModal";
 import Link from "next/link";
 import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
+import EditOrderModal from "@/components/EditOrderModal";
+import { printVoucher } from "@/utils/print";
+import { softDeleteOrder } from "@/lib/softDeleteOrder";
 
 type SenderRecord = {
   id: string | number;
@@ -111,6 +114,13 @@ export default function SendersDashboard() {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(50);
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    order: any;
+  } | null>(null);
+  const [editingOrder, setEditingOrder] = useState<any>(null);
+  const [viewingHistoryOrder, setViewingHistoryOrder] = useState<any | null>(null);
 
   // Search & Filter States
   const [searchTerm, setSearchTerm] = useState("");
@@ -912,6 +922,55 @@ export default function SendersDashboard() {
     }
   };
 
+  const handleRowContextMenu = (
+    event: React.MouseEvent<HTMLTableRowElement>,
+    order: any,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (window.innerWidth < 640) {
+      setContextMenu({ x: 0, y: 0, order });
+      return;
+    }
+
+    const menuWidth = 160;
+    const menuHeight = 180;
+    const x =
+      event.clientX + menuWidth > window.innerWidth
+        ? window.innerWidth - menuWidth - 10
+        : event.clientX;
+    const y =
+      event.clientY + menuHeight > window.innerHeight
+        ? window.innerHeight - menuHeight - 10
+        : event.clientY;
+
+    setContextMenu({ x, y, order });
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (
+      !confirm(
+        "ဒီမှတ်တမ်းကို အမှိုက်ပုံး (Recently Deleted) ထဲသို့ ထည့်ရန် သေချာပါသလား?",
+      )
+    ) {
+      return;
+    }
+
+    const { error } = await softDeleteOrder(orderId);
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    setOrders((current) =>
+      current.filter((order) => String(order.id) !== String(orderId)),
+    );
+    setSelectedOrderIds((current) =>
+      current.filter((id) => String(id) !== String(orderId)),
+    );
+  };
+
   const currentPaginatedOrders = totalDisplayOrders.slice(
     indexOfFirstItem,
     indexOfLastItem,
@@ -1703,6 +1762,9 @@ export default function SendersDashboard() {
                             return (
                               <tr
                                 key={order.id || index}
+                                onContextMenu={(event) =>
+                                  handleRowContextMenu(event, order)
+                                }
                                 onMouseDown={(event) =>
                                   handleRowMouseDown(
                                     event,
@@ -1936,6 +1998,141 @@ export default function SendersDashboard() {
         editData={modalMode === "edit" ? selectedSender : null}
         activeBranch={activeBranch}
       />
+
+      {contextMenu && (
+        <>
+          <button
+            type="button"
+            aria-label="Close order actions"
+            className="fixed inset-0 z-[64] cursor-default bg-black/20 sm:bg-transparent"
+            onClick={() => setContextMenu(null)}
+          />
+          <div
+            className="fixed bottom-0 inset-x-0 z-[65] w-full rounded-t-2xl border border-slate-200 bg-white py-2 pb-6 shadow-2xl sm:bottom-auto sm:inset-x-auto sm:w-48 sm:rounded-lg sm:py-1 sm:pb-1"
+            style={
+              typeof window !== "undefined" && window.innerWidth >= 640
+                ? { top: contextMenu.y, left: contextMenu.x }
+                : undefined
+            }
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mx-auto my-1 h-1 w-12 rounded-full bg-slate-300 sm:hidden" />
+            <div className="border-b border-slate-100 px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:px-3 sm:py-1.5">
+              ID: {contextMenu.order.item_id || contextMenu.order.id}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingOrder(contextMenu.order);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-3 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs"
+            >
+              <span className="text-orange-500">✏️</span>
+              Edit Record
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewingHistoryOrder(contextMenu.order);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-3 border-t border-slate-100 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs"
+            >
+              <span className="text-blue-500">🕘</span>
+              View History Log
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleDeleteOrder(contextMenu.order.id);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-3 border-t border-slate-100 px-4 py-3 text-sm font-medium text-red-600 hover:bg-red-50 active:bg-red-100 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs"
+            >
+              <span>🗑️</span>
+              Delete Record
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                printVoucher(contextMenu.order);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-3 border-t border-slate-100 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 active:bg-slate-100 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs"
+            >
+              <span className="text-slate-500">🖨️</span>
+              Print Voucher
+            </button>
+          </div>
+        </>
+      )}
+
+      <EditOrderModal
+        isOpen={editingOrder !== null}
+        onClose={() => setEditingOrder(null)}
+        orderData={editingOrder}
+        onSaveSuccess={async () => {
+          setEditingOrder(null);
+          if (selectedSender) {
+            const refreshedSender = await refreshSender(selectedSender.id);
+            if (refreshedSender) await handleSenderClick(refreshedSender);
+          }
+        }}
+      />
+
+      {viewingHistoryOrder && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-[3px] sm:items-center sm:p-4"
+          onClick={() => setViewingHistoryOrder(null)}
+        >
+          <div
+            className="flex h-[80vh] max-h-[80vh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-100 bg-white shadow-2xl sm:h-auto sm:max-w-lg sm:rounded-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4">
+              <div>
+                <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-900">📜 Activity Logs</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Tracking ID: <span className="rounded border border-orange-100 bg-orange-50 px-1.5 py-0.5 font-mono font-bold text-orange-600">
+                    {viewingHistoryOrder.item_id || viewingHistoryOrder.id}
+                  </span>
+                </p>
+              </div>
+              <button type="button" onClick={() => setViewingHistoryOrder(null)} className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200/60 text-slate-400 hover:bg-slate-200 hover:text-slate-700">✕</button>
+            </div>
+            <div className="flex-1 overflow-y-auto bg-slate-50/50 p-5">
+              {Array.isArray(viewingHistoryOrder.history) && viewingHistoryOrder.history.length > 0 ? (
+                <div className="space-y-3">
+                  {[...viewingHistoryOrder.history].reverse().map((log: any, index: number) => (
+                    <div key={index} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <span className="rounded-md border border-orange-100 bg-orange-50 px-2 py-0.5 text-[10px] font-extrabold uppercase text-orange-700">
+                          ⚡ {log.action || "Order Updated"}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {log.timestamp ? new Date(log.timestamp).toLocaleString("en-GB", { hour12: true }) : "-"}
+                        </span>
+                      </div>
+                      <div className="whitespace-pre-line break-words rounded-lg border border-slate-100 bg-slate-50 p-2.5 text-xs leading-relaxed text-slate-700">
+                        {log.note || "-"}
+                      </div>
+                      <div className="mt-2 flex justify-end text-[10px] font-bold text-slate-500">
+                        👤 Operator: {log.operator || "Unknown"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-16 text-center text-xs italic text-slate-400">လှုပ်ရှားမှုမှတ်တမ်း (Log) မရှိသေးပါ။</div>
+              )}
+            </div>
+            <div className="flex shrink-0 justify-end border-t border-slate-200 bg-slate-50 p-3.5">
+              <button type="button" onClick={() => setViewingHistoryOrder(null)} className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm hover:bg-slate-50">Close Window</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── SUMMARY & EXPORT POP-UP MODAL ─── */}
       {isSummaryModalOpen && (
