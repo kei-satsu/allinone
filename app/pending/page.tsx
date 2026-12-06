@@ -32,7 +32,7 @@ export default function PendingEntry() {
   const senderInputRef = useRef<HTMLInputElement>(null)
   const receiverNameRef = useRef<HTMLInputElement>(null)
   const receiverCitySelectRef = useRef<HTMLSelectElement>(null)
-  const subCitySelectRef = useRef<HTMLSelectElement>(null)
+  const subCitySelectRef = useRef<HTMLInputElement>(null)
   const codAmountRef = useRef<HTMLInputElement>(null)
   const submitConfirmationButtonRef = useRef<HTMLButtonElement>(null)
   const cancelSubmitConfirmationButtonRef = useRef<HTMLButtonElement>(null)
@@ -264,6 +264,18 @@ const [isAddingSubCity, setIsAddingSubCity] = useState(false);
 const [newSubCityName, setNewSubCityName] = useState('');
 const [savingSubCity, setSavingSubCity] = useState(false);
 const subCities = allSubCities.filter((item) => item.city === formData.receiver_loc);
+const [subCityQuery, setSubCityQuery] = useState('');
+const [showSubCityDropdown, setShowSubCityDropdown] = useState(false);
+const [activeSubCityIndex, setActiveSubCityIndex] = useState(0);
+const normalizedSubCityQuery = subCityQuery.trim().toLocaleLowerCase();
+const filteredSubCities = normalizedSubCityQuery
+  ? subCities.filter((item) =>
+      item.sub_city.toLocaleLowerCase().includes(normalizedSubCityQuery),
+    )
+  : subCities;
+const exactSubCity = subCities.find(
+  (item) => item.sub_city.trim().toLocaleLowerCase() === normalizedSubCityQuery,
+);
 
 // မိမိ ရောက်နေသော / သုံးနေသော Current Branch ID (ဥပမာ 'YGN')
 
@@ -352,9 +364,9 @@ useEffect(() => {
   return () => { isCurrent = false };
 }, []);
 
-const handleAddSubCity = async () => {
+const handleAddSubCity = async (subCityName?: string) => {
   const city = formData.receiver_loc;
-  const subCity = newSubCityName.trim();
+  const subCity = (subCityName ?? newSubCityName).trim();
   if (!city || !subCity || savingSubCity) return;
 
   const existing = subCities.find(
@@ -381,6 +393,9 @@ const handleAddSubCity = async () => {
       ? { ...current, sub_city: subCity }
       : current);
     setNewSubCityName('');
+    setSubCityQuery(subCity);
+    setShowSubCityDropdown(false);
+    setActiveSubCityIndex(0);
     setIsAddingSubCity(false);
   } catch (error) {
     setSubCityError(error instanceof Error ? error.message : 'Sub City ကို သိမ်း၍မရပါ။');
@@ -707,6 +722,9 @@ const handleSelectItem = (item: any, shouldFocusInput = true, branchOverride?: s
   setIsAddingSubCity(false)
   setNewSubCityName('')
   setSubCityError('')
+  setSubCityQuery(item.sub_city || '')
+  setShowSubCityDropdown(false)
+  setActiveSubCityIndex(0)
   setSelectedItem(item)
   selectedItemRef.current = item
   setOriginalCod(item.cod_amount || 0)
@@ -1579,6 +1597,9 @@ if (updatedPending.length > 0) {
           setIsAddingSubCity(false);
           setNewSubCityName('');
           setSubCityError('');
+          setSubCityQuery('');
+          setShowSubCityDropdown(false);
+          setActiveSubCityIndex(0);
         }}
         onKeyDown={(e) => {
           if (e.key !== 'Tab' || e.shiftKey || isAddingCity) return;
@@ -1663,79 +1684,127 @@ if (updatedPending.length > 0) {
 
   <div className="min-w-0">
     <label className={`${labelStyle} mb-1.5 block`}>Sub City</label>
-    <div className="flex min-w-0 gap-1.5">
-      <select
+    <div className="relative flex min-w-0 gap-1.5">
+      <input
         ref={subCitySelectRef}
-        value={formData.sub_city}
-        onChange={e => setFormData({...formData, sub_city: e.target.value})}
+        type="text"
+        role="combobox"
+        aria-expanded={showSubCityDropdown}
+        aria-controls="sub-city-options"
+        value={subCityQuery}
+        onChange={(e) => {
+          const value = e.target.value;
+          setSubCityQuery(value);
+          setFormData((current) => ({ ...current, sub_city: value }));
+          setSubCityError('');
+          setActiveSubCityIndex(0);
+          setShowSubCityDropdown(subCities.length > 0);
+        }}
+        onFocus={() => setShowSubCityDropdown(subCities.length > 0)}
         onKeyDown={(e) => {
-          if (e.key !== 'Tab') return;
-          if (e.shiftKey && !isAddingCity && receiverCitySelectRef.current && !receiverCitySelectRef.current.disabled) {
+          if (e.key === 'ArrowDown' && filteredSubCities.length > 0) {
             e.preventDefault();
-            receiverCitySelectRef.current.focus();
-          } else if (!e.shiftKey && !isAddingSubCity && codAmountRef.current && !codAmountRef.current.disabled) {
+            setShowSubCityDropdown(true);
+            setActiveSubCityIndex((current) => Math.min(current + 1, filteredSubCities.length - 1));
+          } else if (e.key === 'ArrowUp' && filteredSubCities.length > 0) {
             e.preventDefault();
-            codAmountRef.current.focus();
+            setShowSubCityDropdown(true);
+            setActiveSubCityIndex((current) => Math.max(current - 1, 0));
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (exactSubCity) {
+              setSubCityQuery(exactSubCity.sub_city);
+              setFormData((current) => ({ ...current, sub_city: exactSubCity.sub_city }));
+              setShowSubCityDropdown(false);
+            } else if (showSubCityDropdown && filteredSubCities.length > 0) {
+              const selected = filteredSubCities[activeSubCityIndex >= 0 ? activeSubCityIndex : 0];
+              setSubCityQuery(selected.sub_city);
+              setFormData((current) => ({ ...current, sub_city: selected.sub_city }));
+              setShowSubCityDropdown(false);
+            } else if (subCityQuery.trim() && !exactSubCity) {
+              void handleAddSubCity(subCityQuery);
+            }
+          } else if (e.key === 'Escape') {
+            setShowSubCityDropdown(false);
+          } else if (e.key === 'Tab') {
+            setShowSubCityDropdown(false);
+            if (!e.shiftKey) {
+              const selectedSubCity = exactSubCity ?? (
+                showSubCityDropdown && filteredSubCities.length > 0
+                  ? filteredSubCities[activeSubCityIndex >= 0 ? activeSubCityIndex : 0]
+                  : filteredSubCities[0]
+              );
+              if (selectedSubCity) {
+                e.preventDefault();
+                setSubCityQuery(selectedSubCity.sub_city);
+                setFormData((current) => ({ ...current, sub_city: selectedSubCity.sub_city }));
+                setActiveSubCityIndex(0);
+                codAmountRef.current?.focus();
+              }
+            } else if (!isAddingCity && receiverCitySelectRef.current && !receiverCitySelectRef.current.disabled) {
+              e.preventDefault();
+              receiverCitySelectRef.current.focus();
+            }
           }
         }}
-        className={`${winSelect} min-w-0 flex-1`}
-        disabled={!selectedItem || !formData.receiver_loc || subCitiesLoading}
-      >
-        <option value="">
-          {!formData.receiver_loc ? 'အရင် City ရွေးပါ' : subCitiesLoading ? 'Loading...' : '-- Select Sub City --'}
-        </option>
-        {formData.sub_city && !subCities.some((city) => city.sub_city === formData.sub_city) && (
-          <option value={formData.sub_city}>{formData.sub_city}</option>
-        )}
-        {subCities.map((city) => (
-          <option key={city.id ?? `${city.city}-${city.sub_city}`} value={city.sub_city}>{city.sub_city}</option>
-        ))}
-      </select>
+        className={`${winInput} min-w-0 flex-1`}
+        disabled={!selectedItem || !formData.receiver_loc || subCitiesLoading || savingSubCity}
+        placeholder={!formData.receiver_loc ? 'အရင် City ရွေးပါ' : subCitiesLoading ? 'Loading...' : 'ရိုက်ပြီးရွေးပါ'}
+      />
       <button
         type="button"
-        onClick={() => {
-          setIsAddingSubCity((current) => !current);
-          setNewSubCityName('');
-          setSubCityError('');
-        }}
-        disabled={!selectedItem || !formData.receiver_loc || savingSubCity}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setShowSubCityDropdown((current) => !current)}
+        disabled={!selectedItem || !formData.receiver_loc || subCitiesLoading}
         tabIndex={-1}
-        aria-label={isAddingSubCity ? 'Cancel adding sub city' : 'Add sub city'}
-        title={isAddingSubCity ? 'Cancel' : 'Add Sub City'}
-        className="shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label="Toggle Sub City suggestions"
+        className="shrink-0 rounded-lg border border-gray-200 bg-white px-2 text-gray-500 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {isAddingSubCity ? 'Cancel' : '+ Sub City'}
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+        </svg>
       </button>
-    </div>
-    {isAddingSubCity && (
-      <div className="mt-2 flex gap-2">
-        <input
-          type="text"
-          value={newSubCityName}
-          onChange={(e) => {
-            setNewSubCityName(e.target.value);
-            setSubCityError('');
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void handleAddSubCity();
-            }
-          }}
-          className={winInput}
-          disabled={!selectedItem || savingSubCity}
-          placeholder="Sub City အသစ်အမည်"
-        />
+      {subCityQuery.trim() && !exactSubCity && (
         <button
           type="button"
-          onClick={() => void handleAddSubCity()}
-          disabled={!newSubCityName.trim() || savingSubCity}
-          className="shrink-0 rounded bg-emerald-600 px-3 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => void handleAddSubCity(subCityQuery)}
+          disabled={savingSubCity}
+          className="shrink-0 rounded-lg bg-emerald-600 px-2 text-[11px] font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {savingSubCity ? 'Saving...' : 'Save'}
         </button>
-      </div>
-    )}
+      )}
+      {showSubCityDropdown && filteredSubCities.length > 0 && (
+        <div
+          id="sub-city-options"
+          role="listbox"
+          className="absolute left-0 right-12 top-full z-40 mt-1 max-h-52 overflow-auto rounded-lg border border-gray-200 bg-white shadow-xl"
+        >
+          {filteredSubCities.map((city, index) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={index === activeSubCityIndex}
+              key={city.id ?? `${city.city}-${city.sub_city}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setSubCityQuery(city.sub_city);
+                setFormData((current) => ({ ...current, sub_city: city.sub_city }));
+                setShowSubCityDropdown(false);
+                setActiveSubCityIndex(0);
+              }}
+              className={`w-full px-3 py-2 text-left text-sm transition ${
+                index === activeSubCityIndex
+                  ? 'bg-emerald-50 font-semibold text-emerald-950'
+                  : 'text-gray-800 hover:bg-gray-50'
+              }`}
+            >
+              {city.sub_city}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
     {subCityError && <p role="alert" className="mt-1 text-xs text-rose-600">{subCityError}</p>}
   </div>
 </div>
