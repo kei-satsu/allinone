@@ -6,6 +6,8 @@ import { apiClient } from "@/lib/databaseApi";
 import { getSenderCounts, getSenders } from "@/lib/sendersApi";
 import SenderModal from "@/components/SenderModal";
 import Link from "next/link";
+import ExcelJS from "exceljs";
+import { saveAs } from "file-saver";
 
 type SenderRecord = {
   id: string | number;
@@ -144,6 +146,7 @@ export default function SendersDashboard() {
     new Date().toISOString().split("T")[0],
   );
   const [clearing, setClearing] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -635,12 +638,12 @@ export default function SendersDashboard() {
 
   // ၃။ Pop-up ထဲမှ "Excel ထုတ်မည်" ခလုတ်အတွက် Excel Export Function (Styled Version)
   const handleExportExcel = async () => {
-    const [{ default: ExcelJS }, { saveAs }] = await Promise.all([
-      import("exceljs"),
-      import("file-saver"),
-    ]);
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet("Statement Summary");
+    if (exportingExcel) return;
+
+    setExportingExcel(true);
+    try {
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet("Statement Summary");
 
     // Excel Gridlines များကို ပိတ်ထားခြင်း
     worksheet.views = [{ showGridLines: false }];
@@ -843,10 +846,23 @@ export default function SendersDashboard() {
     const blob = new Blob([buffer], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
-    saveAs(
-      blob,
-      `Statement_${selectedSender?.name || "Sender"}_${clearedDateInput}.xlsx`,
-    );
+      const safeSenderName = String(selectedSender?.name || "Sender")
+        .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+        .trim();
+      saveAs(
+        blob,
+        `Statement_${safeSenderName}_${clearedDateInput}.xlsx`,
+      );
+    } catch (error) {
+      console.error("Excel export error:", error);
+      alert(
+        error instanceof Error
+          ? `Excel ထုတ်ယူရာတွင် အမှားအယွင်းရှိပါသည်: ${error.message}`
+          : "Excel ထုတ်ယူရာတွင် အမှားအယွင်းရှိပါသည်။",
+      );
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const getDisplayOrders = () => {
@@ -2050,9 +2066,10 @@ export default function SendersDashboard() {
             <div className="flex flex-col sm:flex-row items-center justify-end gap-2 border-t pt-4">
               <button
                 onClick={handleExportExcel}
-                className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                disabled={exportingExcel}
+                className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm"
               >
-                📊 Excel ထုတ်ယူမည်
+                {exportingExcel ? "Excel ထုတ်နေသည်..." : "📊 Excel ထုတ်ယူမည်"}
               </button>
 
               <button
