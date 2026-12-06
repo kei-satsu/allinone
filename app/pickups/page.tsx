@@ -59,19 +59,8 @@ function formatPickupDate(dateKey: string): string {
   });
 }
 
-// ----------------- MANUAL SENDER NOTE HELPERS -----------------
+// ----------------- MANUAL SENDER HELPERS -----------------
 const MANUAL_TAG = "[MANUAL_SENDER]";
-
-function encodeManualSenderNote(senderName: string, phone: string, address: string, note: string): string {
-  const payload = {
-    m: true,
-    n: senderName.trim(),
-    p: phone.trim(),
-    a: address.trim(),
-    rem: note.trim(),
-  };
-  return `${MANUAL_TAG}${JSON.stringify(payload)}`;
-}
 
 function parseManualSender(note: string | null | undefined): { manual: ManualSenderData | null; cleanNote: string } {
   if (!note || !note.includes(MANUAL_TAG)) {
@@ -98,6 +87,30 @@ function parseManualSender(note: string | null | undefined): { manual: ManualSen
   }
 
   return { manual: null, cleanNote: note };
+}
+
+function getPickupManualSender(item: {
+  manual?: boolean | null;
+  manual_sender?: { name?: string; phone?: string; address?: string } | null;
+  note: string | null;
+}): { manual: ManualSenderData | null; cleanNote: string } {
+  const legacy = parseManualSender(item.note);
+  const sender = item.manual_sender;
+
+  if (item.manual && sender && typeof sender === "object") {
+    return {
+      manual: {
+        isManual: true,
+        name: sender.name || "Manual Sender",
+        phone: sender.phone || "",
+        address: sender.address || "",
+        note: item.note || "",
+      },
+      cleanNote: item.note || "",
+    };
+  }
+
+  return legacy;
 }
 
 // ----------------- SVG ICONS -----------------
@@ -201,6 +214,7 @@ export default function PickupsPage() {
   const [riders, setRiders] = useState<Rider[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<PickupStatus | "All">("Pending");
+  const [pickupView, setPickupView] = useState<"card" | "list">("card");
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -264,7 +278,7 @@ export default function PickupsPage() {
     const ridersMap = new Map(ridersList.map((r) => [r.id, r]));
 
     const mergedPickups: Pickup[] = (pickupsData || []).map((item: any) => {
-      const { manual } = parseManualSender(item.note);
+      const { manual } = getPickupManualSender(item);
       const regularSender = sendersMap.get(item.sender_id);
 
       // If this pickup was saved with manual sender details
@@ -351,21 +365,19 @@ export default function PickupsPage() {
     e.preventDefault();
 
     let targetSenderId: number;
-    let finalNote: string | null = null;
+    let manualSender: Omit<ManualSenderData, "isManual" | "note"> | null = null;
 
     if (senderMode === "manual") {
       if (!formData.manual_name.trim()) return alert("Sender အမည် ရိုက်ထည့်ပါ");
       targetSenderId = await getManualSenderId();
-      finalNote = encodeManualSenderNote(
-        formData.manual_name,
-        formData.manual_phone,
-        formData.manual_address,
-        formData.note
-      );
+      manualSender = {
+        name: formData.manual_name.trim(),
+        phone: formData.manual_phone.trim(),
+        address: formData.manual_address.trim(),
+      };
     } else {
       if (!formData.sender_id) return alert("Sender ရွေးချယ်ပါ");
       targetSenderId = Number(formData.sender_id);
-      finalNote = formData.note.trim() || null;
     }
 
     const initialStatus = formData.rider_id ? "Assigned" : "Pending";
@@ -375,7 +387,9 @@ export default function PickupsPage() {
       rider_id: formData.rider_id ? formData.rider_id : null,
       quantity: Number(formData.quantity) || 1,
       status: initialStatus,
-      note: finalNote,
+      note: formData.note.trim() || null,
+      manual: senderMode === "manual",
+      manual_sender: manualSender,
     });
 
     if (error) {
@@ -429,21 +443,19 @@ export default function PickupsPage() {
     if (!selectedPickup) return;
 
     let targetSenderId = selectedPickup.sender_id;
-    let finalNote: string | null = null;
+    let manualSender: Omit<ManualSenderData, "isManual" | "note"> | null = null;
 
     if (senderMode === "manual") {
       if (!formData.manual_name.trim()) return alert("Sender အမည် ရိုက်ထည့်ပါ");
       targetSenderId = await getManualSenderId();
-      finalNote = encodeManualSenderNote(
-        formData.manual_name,
-        formData.manual_phone,
-        formData.manual_address,
-        formData.note
-      );
+      manualSender = {
+        name: formData.manual_name.trim(),
+        phone: formData.manual_phone.trim(),
+        address: formData.manual_address.trim(),
+      };
     } else {
       if (!formData.sender_id) return alert("Sender ရွေးချယ်ပါ");
       targetSenderId = Number(formData.sender_id);
-      finalNote = formData.note.trim() || null;
     }
 
     const { error } = await supabase
@@ -453,7 +465,9 @@ export default function PickupsPage() {
         rider_id: formData.rider_id ? formData.rider_id : null,
         quantity: Number(formData.quantity),
         status: formData.status,
-        note: finalNote,
+        note: formData.note.trim() || null,
+        manual: senderMode === "manual",
+        manual_sender: manualSender,
       })
       .eq("id", selectedPickup.id);
 
@@ -493,6 +507,36 @@ export default function PickupsPage() {
       note: "",
       status: "Pending",
     });
+  };
+
+  const openEditPickup = (item: Pickup) => {
+    setSelectedPickup(item);
+    if (item.manualSender) {
+      setSenderMode("manual");
+      setFormData({
+        sender_id: String(item.sender_id),
+        manual_name: item.manualSender.name,
+        manual_phone: item.manualSender.phone,
+        manual_address: item.manualSender.address,
+        rider_id: item.rider_id ? String(item.rider_id) : "",
+        quantity: item.quantity,
+        note: item.manualSender.note,
+        status: item.status,
+      });
+    } else {
+      setSenderMode("select");
+      setFormData({
+        sender_id: String(item.sender_id),
+        manual_name: "",
+        manual_phone: "",
+        manual_address: "",
+        rider_id: item.rider_id ? String(item.rider_id) : "",
+        quantity: item.quantity,
+        note: item.note || "",
+        status: item.status,
+      });
+    }
+    setIsEditModalOpen(true);
   };
 
   const filteredPickups = pickups.filter((item) => {
@@ -607,6 +651,24 @@ export default function PickupsPage() {
               />
             </div>
 
+            <div role="group" aria-label="Pickup display" className="flex shrink-0 rounded-xl border border-slate-200 bg-white p-1">
+              {(["card", "list"] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={pickupView === view}
+                  onClick={() => setPickupView(view)}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize transition ${
+                    pickupView === view
+                      ? "bg-orange-50 text-orange-700"
+                      : "text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {view}
+                </button>
+              ))}
+            </div>
+
             {(dateFrom || dateTo) && (
               <button
                 type="button"
@@ -619,7 +681,7 @@ export default function PickupsPage() {
           </div>
         </div>
 
-        {/* Cards Grid */}
+        {/* Pickup results */}
         {loading ? (
           <div className="text-center py-12 text-slate-400">Loading pickups...</div>
         ) : filteredPickups.length === 0 ? (
@@ -637,16 +699,107 @@ export default function PickupsPage() {
                     {datePickups.length}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {datePickups.map((item) => {
-              const { cleanNote } = parseManualSender(item.note);
-              const isManual = Boolean(item.manualSender);
+                {pickupView === "list" ? (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                    <table className="w-full min-w-[1100px] text-left text-sm">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3">Sender</th>
+                          <th className="px-4 py-3">Phone</th>
+                          <th className="px-4 py-3">Address</th>
+                          <th className="px-4 py-3">Rider</th>
+                          <th className="px-4 py-3 text-center">Quantity</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3">Note</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {datePickups.map((item) => {
+                          const { cleanNote } = parseManualSender(item.note);
+                          return (
+                            <tr key={item.id} className="text-slate-700 transition-colors hover:bg-slate-50/70">
+                              <td className="px-4 py-3 font-medium text-slate-900">
+                                <div>{item.senders?.name || "Unassigned Sender"}</div>
+                                {item.manualSender && (
+                                  <span className="mt-1 inline-block rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
+                                    Manual
+                                  </span>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3">{item.senders?.phone || "—"}</td>
+                              <td className="max-w-xs px-4 py-3">
+                                <span className="line-clamp-2">
+                                  {item.senders?.Address || item.senders?.address || "လိပ်စာမရှိပါ"}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span className={item.riders ? "" : "italic text-amber-600"}>
+                                  {item.riders?.name || "မသတ်မှတ်ရသေးပါ"}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                                {item.quantity} ခု
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-3">
+                                <StatusBadge status={item.status} />
+                              </td>
+                              <td className="max-w-xs px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={() => { setSelectedPickup(item); setIsNoteModalOpen(true); }}
+                                  className={`line-clamp-2 text-left text-xs ${cleanNote ? "text-amber-700 hover:text-amber-800" : "text-slate-400 hover:text-slate-600"}`}
+                                  title={cleanNote || "Note нэмэх"}
+                                >
+                                  {cleanNote || "Note нэмэх"}
+                                </button>
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditPickup(item)}
+                                    className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                                    title="Edit"
+                                    aria-label="Pickup засах"
+                                  >
+                                    <IconEdit className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setSelectedPickup(item); setIsDeleteModalOpen(true); }}
+                                    className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-500"
+                                    title="ဖျက်မည်"
+                                    aria-label="Pickup устгах"
+                                  >
+                                    <IconTrash className="h-4 w-4" />
+                                  </button>
+                                  <PickupActionButtons
+                                    pickup={item}
+                                    layout="list"
+                                    onAssign={() => { setSelectedPickup(item); setAssignRiderId(""); setIsAssignModalOpen(true); }}
+                                    onComplete={() => { setSelectedPickup(item); setCompleteQty(item.quantity); setIsCompleteModalOpen(true); }}
+                                    onReassign={() => { setSelectedPickup(item); setAssignRiderId(item.rider_id ? String(item.rider_id) : ""); setIsAssignModalOpen(true); }}
+                                  />
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {datePickups.map((item) => {
+                      const { cleanNote } = parseManualSender(item.note);
+                      const isManual = Boolean(item.manualSender);
 
-              return (
-                <div
-                  key={item.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md hover:border-orange-200 transition flex flex-col justify-between space-y-4"
-                >
+                      return (
+                        <div
+                          key={item.id}
+                          className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md hover:border-orange-200 transition flex flex-col justify-between space-y-4"
+                        >
                   <div>
                     {/* Card Header */}
                     <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -673,33 +826,7 @@ export default function PickupsPage() {
                         </button>
                         <button
                           onClick={() => {
-                            setSelectedPickup(item);
-                            if (item.manualSender) {
-                              setSenderMode("manual");
-                              setFormData({
-                                sender_id: String(item.sender_id),
-                                manual_name: item.manualSender.name,
-                                manual_phone: item.manualSender.phone,
-                                manual_address: item.manualSender.address,
-                                rider_id: item.rider_id ? String(item.rider_id) : "",
-                                quantity: item.quantity,
-                                note: item.manualSender.note,
-                                status: item.status,
-                              });
-                            } else {
-                              setSenderMode("select");
-                              setFormData({
-                                sender_id: String(item.sender_id),
-                                manual_name: "",
-                                manual_phone: "",
-                                manual_address: "",
-                                rider_id: item.rider_id ? String(item.rider_id) : "",
-                                quantity: item.quantity,
-                                note: item.note || "",
-                                status: item.status,
-                              });
-                            }
-                            setIsEditModalOpen(true);
+                            openEditPickup(item);
                           }}
                           className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition"
                           title="Edit"
@@ -765,50 +892,18 @@ export default function PickupsPage() {
                     </div>
                   </div>
 
-                  {/* Bottom Action Buttons */}
-                  <div className="pt-3 border-t border-slate-100 flex items-center gap-2">
-                    {item.status === "Pending" ? (
-                      <button
-                        onClick={() => { setSelectedPickup(item); setAssignRiderId(""); setIsAssignModalOpen(true); }}
-                        className="w-full bg-orange-50 text-orange-700 hover:bg-orange-100 py-2.5 px-3 rounded-xl font-medium text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
-                      >
-                        <IconArrowRight className="w-3.5 h-3.5" />
-                        <span>Assign Rider</span>
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => { setSelectedPickup(item); setCompleteQty(item.quantity); setIsCompleteModalOpen(true); }}
-                          disabled={item.status === "Completed"}
-                          className={`flex-1 py-2 px-3 rounded-xl font-medium text-xs flex items-center justify-center gap-1.5 transition ${
-                            item.status === "Completed"
-                              ? "bg-slate-100 text-slate-400 cursor-not-allowed"
-                              : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 active:scale-95"
-                          }`}
-                        >
-                          <IconCheck className="w-3.5 h-3.5" />
-                          <span>Completed</span>
-                        </button>
-
-                        <button
-                          onClick={() => { setSelectedPickup(item); setAssignRiderId(item.rider_id ? String(item.rider_id) : ""); setIsAssignModalOpen(true); }}
-                          disabled={item.status === "Completed"}
-                          className={`flex-1 py-2 px-3 rounded-xl font-medium text-xs flex items-center justify-center gap-1.5 transition ${
-                            item.status === "Completed"
-                              ? "bg-slate-100 text-slate-400 cursor-not-allowed"
-                              : "bg-purple-50 text-purple-700 hover:bg-purple-100 active:scale-95"
-                          }`}
-                        >
-                          <IconRefresh className="w-3.5 h-3.5" />
-                          <span>Reassign</span>
-                        </button>
-                      </>
-                    )}
+                  <PickupActionButtons
+                    pickup={item}
+                    layout="card"
+                    onAssign={() => { setSelectedPickup(item); setAssignRiderId(""); setIsAssignModalOpen(true); }}
+                    onComplete={() => { setSelectedPickup(item); setCompleteQty(item.quantity); setIsCompleteModalOpen(true); }}
+                    onReassign={() => { setSelectedPickup(item); setAssignRiderId(item.rider_id ? String(item.rider_id) : ""); setIsAssignModalOpen(true); }}
+                  />
+                </div>
+                      );
+                    })}
                   </div>
-                </div>
-              );
-            })}
-                </div>
+                )}
               </section>
             ))}
           </div>
@@ -1224,28 +1319,32 @@ function NoteModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { manual, cleanNote: initialCleanNote } = parseManualSender(pickup.note);
+  const legacy = parseManualSender(pickup.note);
+  const manual = pickup.manualSender || legacy.manual;
+  const initialCleanNote = legacy.manual ? legacy.cleanNote : pickup.note || "";
   const [note, setNote] = useState(initialCleanNote || "");
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
     setSaving(true);
 
-    let updatedNoteString: string | null = null;
+    const updateData: {
+      note: string | null;
+      manual?: boolean;
+      manual_sender?: Omit<ManualSenderData, "isManual" | "note">;
+    } = { note: note.trim() || null };
     if (manual) {
-      updatedNoteString = encodeManualSenderNote(
-        manual.name,
-        manual.phone,
-        manual.address,
-        note
-      );
-    } else {
-      updatedNoteString = note.trim() || null;
+      updateData.manual = true;
+      updateData.manual_sender = {
+        name: manual.name,
+        phone: manual.phone,
+        address: manual.address,
+      };
     }
 
     const { error } = await supabase
       .from("pickups")
-      .update({ note: updatedNoteString })
+      .update(updateData)
       .eq("id", pickup.id);
 
     setSaving(false);
@@ -1305,6 +1404,68 @@ function NoteModal({
 }
 
 // ----------------- SUB-COMPONENTS -----------------
+
+function PickupActionButtons({
+  pickup,
+  layout,
+  onAssign,
+  onComplete,
+  onReassign,
+}: {
+  pickup: Pickup;
+  layout: "card" | "list";
+  onAssign: () => void;
+  onComplete: () => void;
+  onReassign: () => void;
+}) {
+  const isCard = layout === "card";
+
+  if (pickup.status === "Pending") {
+    return (
+      <div className={isCard ? "flex items-center gap-2 border-t border-slate-100 pt-3" : ""}>
+        <button
+          type="button"
+          onClick={onAssign}
+          className={`${isCard ? "w-full" : "whitespace-nowrap"} flex items-center justify-center gap-1.5 rounded-xl bg-orange-50 px-3 py-2.5 text-xs font-medium text-orange-700 transition hover:bg-orange-100 active:scale-95`}
+        >
+          <IconArrowRight className="h-3.5 w-3.5" />
+          <span>{isCard ? "Assign Rider" : "Assign"}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`${isCard ? "border-t border-slate-100 pt-3" : ""} flex items-center gap-2`}>
+      <button
+        type="button"
+        onClick={onComplete}
+        disabled={pickup.status === "Completed"}
+        className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
+          pickup.status === "Completed"
+            ? "cursor-not-allowed bg-slate-100 text-slate-400"
+            : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 active:scale-95"
+        } ${isCard ? "flex-1" : "whitespace-nowrap"}`}
+      >
+        <IconCheck className="h-3.5 w-3.5" />
+        <span>{isCard ? "Completed" : "Done"}</span>
+      </button>
+      <button
+        type="button"
+        onClick={onReassign}
+        disabled={pickup.status === "Completed"}
+        className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
+          pickup.status === "Completed"
+            ? "cursor-not-allowed bg-slate-100 text-slate-400"
+            : "bg-purple-50 text-purple-700 hover:bg-purple-100 active:scale-95"
+        } ${isCard ? "flex-1" : "whitespace-nowrap"}`}
+      >
+        <IconRefresh className="h-3.5 w-3.5" />
+        <span>Reassign</span>
+      </button>
+    </div>
+  );
+}
 
 function StatusBadge({ status }: { status: PickupStatus }) {
   switch (status) {
