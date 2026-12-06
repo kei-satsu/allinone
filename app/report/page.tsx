@@ -247,6 +247,7 @@ export default function DailyReport() {
           const isRT = order.note
             ? String(order.note).toUpperCase().includes("RT")
             : false;
+          const isReturned = String(order.status ?? "").trim() === "Returned";
 
           // ----------------------------------------------------
           // 📍 STEP 1: Branch / Transit Location Logic (Deliver Date အတွက်)
@@ -257,8 +258,8 @@ export default function DailyReport() {
           if (order.branch === activeBranch) {
             if (!hasTransit) {
               isLocationValid = true; // 1. transit က null/empty ဖြစ်ရင် ယူမည်
-            } else if (isRT) {
-              isLocationValid = true; // 2. note မှာ RT ပါရင် transit null မဖြစ်လဲ ယူမည် (ချွင်းချက်)
+            } else if (isRT || isReturned) {
+              isLocationValid = true; // RT သို့မဟုတ် Returned status ဖြစ်ပါက transit ရှိလည်း ယူမည်
             }
           }
           // (B) အထုတ်၏ Branch နှင့် Current Branch မတူပါက

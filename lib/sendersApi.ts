@@ -15,6 +15,17 @@ export async function getSenders(query: SenderQuery = {}) {
   return requestSenders<{ data: any[]; total: number }>(`/api/senders?${params.toString()}`)
 }
 
+export async function getSenderCounts(senderIds: Array<string | number>) {
+  const normalizedIds = [...new Set(senderIds.map((id) => String(id).trim()).filter(Boolean))]
+  return requestSenders<{
+    data: Record<string, { unclearedCount: number; notDeliveredCount: number }>
+  }>('/api/senders/counts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ senderIds: normalizedIds }),
+  })
+}
+
 export async function createSender(sender: Record<string, unknown>) {
   return requestSenders<{ data: Record<string, unknown> }>('/api/senders', {
     method: 'POST',

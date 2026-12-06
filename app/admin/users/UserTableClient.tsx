@@ -5,10 +5,12 @@ import {
   createAgentAccount,
   createCustomerAccount,
   createNewUser,
+  deleteAgentAccount,
   deleteCustomerAccount,
   deleteUser,
   searchSenders,
   sendResetPasswordEmail,
+  updateAgentAccount,
   updateCustomerAccount,
   updateUserProfile,
 } from "@/app/actions/admin"
@@ -77,6 +79,10 @@ export default function UserTableClient({
   const [agentPassword, setAgentPassword] = useState("")
   const [agentCityId, setAgentCityId] = useState("")
   const [creatingAgent, setCreatingAgent] = useState(false)
+  const [editingAgent, setEditingAgent] = useState<AgentAccount | null>(null)
+  const [editAgentCityId, setEditAgentCityId] = useState("")
+  const [updatingAgent, setUpdatingAgent] = useState(false)
+  const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null)
 
   // Create Form State
   const [showModal, setShowModal] = useState(false)
@@ -351,6 +357,62 @@ export default function UserTableClient({
       })
     } finally {
       setCreatingAgent(false)
+    }
+  }
+
+  const handleUpdateAgent = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingAgent) return
+
+    setUpdatingAgent(true)
+    setMessage(null)
+    try {
+      const result = await updateAgentAccount({
+        userId: editingAgent.userId,
+        cityId: editAgentCityId,
+      })
+      if (result.success) {
+        setAgents(current =>
+          current.map(agent =>
+            agent.userId === result.agent.userId ? result.agent : agent,
+          ),
+        )
+        setMessage({ type: "success", text: result.message })
+        setEditingAgent(null)
+        setEditAgentCityId("")
+      } else {
+        setMessage({ type: "error", text: result.message })
+      }
+    } catch (err: unknown) {
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Agent ပြင်ဆင်ရာတွင် အမှားရှိပါသည်။",
+      })
+    } finally {
+      setUpdatingAgent(false)
+    }
+  }
+
+  const handleDeleteAgent = async (agent: AgentAccount) => {
+    if (!confirm("ဤ Agent Account နှင့် agents table row ကို ဖျက်မည်လား?")) return
+
+    setDeletingAgentId(agent.userId)
+    setMessage(null)
+    try {
+      const result = await deleteAgentAccount(agent.userId)
+      if (result.success) {
+        setAgents(current => current.filter(item => item.userId !== agent.userId))
+        setMessage({ type: "success", text: result.message })
+      } else {
+        setMessage({ type: "error", text: result.message })
+      }
+    } catch (err: unknown) {
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Agent ဖျက်ရာတွင် အမှားရှိပါသည်။",
+      })
+    } finally {
+      setDeletingAgentId(null)
     }
   }
 
@@ -753,12 +815,13 @@ export default function UserTableClient({
                   <th className="px-6 py-4">Email</th>
                   <th className="px-6 py-4">မြို့</th>
                   <th className="px-6 py-4">User ID</th>
+                  <th className="px-6 py-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {agents.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="py-8 text-center text-slate-400">
+                    <td colSpan={4} className="py-8 text-center text-slate-400">
                       Agent အကောင့် မရှိသေးပါ။
                     </td>
                   </tr>
@@ -770,6 +833,29 @@ export default function UserTableClient({
                         {cities.find(city => city.id === agent.cityId)?.name || agent.cityId}
                       </td>
                       <td className="px-6 py-4 font-mono text-xs text-slate-400">{agent.userId}</td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMessage(null)
+                              setEditingAgent(agent)
+                              setEditAgentCityId(agent.cityId)
+                            }}
+                            className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200"
+                          >
+                            ပြင်ဆင်
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAgent(agent)}
+                            disabled={deletingAgentId !== null}
+                            className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            {deletingAgentId === agent.userId ? "ဖျက်နေသည်..." : "ဖျက်"}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -1235,6 +1321,64 @@ export default function UserTableClient({
                   className="flex-1 rounded-2xl bg-orange-500 py-2.5 text-xs font-bold text-white shadow-md shadow-orange-500/20 transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {creatingAgent ? "ဖန်တီးနေသည်..." : "အကောင့်ဖွင့်မည်"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "agents" && editingAgent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-5 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-800">Agent မြို့ ပြင်ဆင်ရန်</h3>
+                <p className="mt-1 text-sm text-slate-500">{editingAgent.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAgent(null)}
+                disabled={updatingAgent}
+                aria-label="ပိတ်ရန်"
+                className="rounded-xl px-3 py-1 text-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateAgent} className="space-y-4">
+              <div>
+                <label htmlFor="edit-agent-city" className="mb-1 block text-xs font-bold text-slate-600">မြို့</label>
+                <select
+                  id="edit-agent-city"
+                  required
+                  disabled={updatingAgent}
+                  value={editAgentCityId}
+                  onChange={event => setEditAgentCityId(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                >
+                  <option value="">မြို့ရွေးချယ်ပါ</option>
+                  {cities.map(city => (
+                    <option key={city.id} value={city.id}>{city.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingAgent(null)}
+                  disabled={updatingAgent}
+                  className="flex-1 rounded-2xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  မလုပ်တော့ပါ
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingAgent}
+                  className="flex-1 rounded-2xl bg-orange-500 py-2.5 text-xs font-bold text-white shadow-md shadow-orange-500/20 transition-colors hover:bg-orange-600 disabled:opacity-50"
+                >
+                  {updatingAgent ? "သိမ်းနေသည်..." : "သိမ်းမည်"}
                 </button>
               </div>
             </form>

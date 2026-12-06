@@ -1,13 +1,32 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
 import { apiClient } from "@/lib/databaseApi";
-import { getSenders } from "@/lib/sendersApi";
+import { getSenderCounts, getSenders } from "@/lib/sendersApi";
 import SenderModal from "@/components/SenderModal";
-import ExcelJS from "exceljs";
-import { saveAs } from "file-saver";
 import Link from "next/link";
+
+type SenderRecord = {
+  id: string | number;
+  name?: string | null;
+  phone?: string | null;
+  Address?: string | null;
+  address?: string | null;
+  ADDRESS?: string | null;
+  "kpay-no"?: string | number | null;
+  kpay_no?: string | number | null;
+  kpayNo?: string | number | null;
+  "kpay-name"?: string | null;
+  kpay_name?: string | null;
+  kpayName?: string | null;
+  LOC?: string | null;
+  unclearedCount?: number;
+  notDeliveredCount?: number;
+  hasUncleared?: boolean;
+  countsLoaded?: boolean;
+  countsLoadFailed?: boolean;
+};
 
 // These helpers match the sender table column names. The fallback keys keep
 // the UI compatible with rows returned by older API versions.
@@ -23,10 +42,39 @@ const getSenderKpayName = (sender: any) =>
 const getSenderPhone = (sender: any) =>
   sender?.phone === "EMPTY" || !sender?.phone ? "" : String(sender.phone);
 
+const normalizeSenders = (rows: SenderRecord[]) =>
+  rows
+    .map((sender) => ({
+      ...sender,
+      hasUncleared: (sender.unclearedCount ?? 0) > 0,
+    }))
+    .sort(
+      (a, b) =>
+        (a.name || "").localeCompare(b.name || "", "en", {
+          sensitivity: "base",
+        }) || String(a.id).localeCompare(String(b.id)),
+    );
+
+const matchesSenderSearch = (sender: SenderRecord, searchTerm: string) => {
+  const search = searchTerm.trim().toLowerCase();
+  return (
+    !search ||
+    sender.name?.toLowerCase().includes(search) ||
+    sender.phone?.toLowerCase().includes(search) ||
+    getSenderAddress(sender).toLowerCase().includes(search) ||
+    String(getSenderKpayNo(sender)).toLowerCase().includes(search) ||
+    String(getSenderKpayName(sender)).toLowerCase().includes(search)
+  );
+};
+
+const SENDER_PAGE_SIZE = 50;
+
 export default function SendersDashboard() {
   // ─── States ───
   const [senders, setSenders] = useState<any[]>([]);
   const [filteredSenders, setFilteredSenders] = useState<any[]>([]);
+  const [totalSenders, setTotalSenders] = useState(0);
+  const [loadingMoreSenders, setLoadingMoreSenders] = useState(false);
   const [selectedSender, setSelectedSender] = useState<any | null>(null);
   const [orders, setOrders] = useState<any[]>([]);
   const [realBranch, setRealBranch] = useState<string | null>(null);
@@ -79,6 +127,8 @@ export default function SendersDashboard() {
 
   // Drag state ကို render တစ်ကြိမ်နဲ့တစ်ကြိမ်ကြား မလွဲစေရန် ref သုံးထားသည်။
   const isDraggingSelectionRef = useRef(false);
+  const loadingMoreSendersRef = useRef(false);
+  const senderFetchRequestIdRef = useRef(0);
 
   // Mouse လွှတ်လိုက်သည်နှင့် drag selection ကို ရပ်ပါ။
   useEffect(() => {
@@ -128,103 +178,188 @@ export default function SendersDashboard() {
     checkUserRole();
   }, []);
 
-  const fetchSenders = async (selectedIdOverride?: string | null) => {
-    setLoadingSenders(true);
-    const { data } = await getSenders({ LOC: activeBranch });
-    let senderRows = data || [];
+  const loadSenderCounts = useCallback(async (senderIds: Array<string | number>) => {
+    if (senderIds.length === 0) return null;
 
-    // Some sender API versions return only the old columns. Read the new
-    // contact columns directly as well, then merge them into each sender row
-    // so the list and edit modal always receive the latest saved values.
-    if (senderRows.length > 0) {
-      const senderIds = senderRows
-        .map((sender: any) => sender.id)
-        .filter(Boolean);
-      const { data: contactRows, error: contactError } = await apiClient
-        .from("senders")
-        .select('id, "Address", "kpay-no", "kpay-name"')
-        .in("id", senderIds);
+    try {
+      const { data: countsById } = await getSenderCounts(senderIds);
+      const mergeCounts = (current: any[]) =>
+        current.map((sender) => {
+          const counts = countsById[sender.id];
+          return counts
+            ? {
+                ...sender,
+                ...counts,
+                hasUncleared: counts.unclearedCount > 0,
+                countsLoaded: true,
+                countsLoadFailed: false,
+              }
+            : sender;
+        });
 
-      if (!contactError && contactRows) {
-        const contactsById = new Map(
-          contactRows.map((sender: any) => [sender.id, sender]),
+      setSenders(mergeCounts);
+      setFilteredSenders(mergeCounts);
+      return countsById;
+    } catch (error) {
+      console.error("Error fetching sender counts:", error);
+      const ids = new Set(senderIds);
+      const markFailed = (current: any[]) =>
+        current.map((sender) =>
+          ids.has(sender.id)
+            ? { ...sender, countsLoaded: true, countsLoadFailed: true }
+            : sender,
         );
-        senderRows = senderRows.map((sender: any) => ({
-          ...sender,
-          ...(contactsById.get(sender.id) || {}),
-        }));
-      }
+      setSenders(markFailed);
+      setFilteredSenders(markFailed);
+      return null;
     }
+  }, []);
 
-    let processedSenders: any[] = [];
+  const fetchSenders = useCallback(
+    async (
+      options: { page?: number; append?: boolean } = {},
+    ) => {
+      const { page = 1, append = false } = options;
+      if (append && loadingMoreSendersRef.current) return [];
 
-    if (senderRows.length > 0) {
-      processedSenders = senderRows.map((sender: any) => {
-        const unclearedCount =
-          sender.orders?.filter(
-            (o: any) =>
-              (o.status === "Delivered" || o.status === "Settled") &&
-              !o.cleared_date,
-          ).length || 0;
-
-        const notDeliveredCount =
-          sender.orders?.filter(
-            (o: any) =>
-              o.status !== "Delivered" &&
-              o.status !== "Settled" &&
-              o.status !== "Returned",
-          ).length || 0;
-
-        return {
-          ...sender,
-          unclearedCount,
-          notDeliveredCount,
-          hasUncleared: unclearedCount > 0,
-        };
-      });
-
-      processedSenders.sort((a: any, b: any) => {
-        if (a.hasUncleared && !b.hasUncleared) return -1;
-        if (!a.hasUncleared && b.hasUncleared) return 1;
-        return (a.name || "").localeCompare(b.name || "", "my");
-      });
-
-      setSenders(processedSenders);
-      setFilteredSenders(processedSenders);
-
-      const selectedId = selectedIdOverride ?? selectedSender?.id;
-      if (selectedId) {
-        const updated = processedSenders.find((s: any) => s.id === selectedId);
-        if (updated) setSelectedSender(updated);
+      const requestId = ++senderFetchRequestIdRef.current;
+      if (append) {
+        loadingMoreSendersRef.current = true;
+        setLoadingMoreSenders(true);
+      } else {
+        loadingMoreSendersRef.current = false;
+        setLoadingMoreSenders(false);
+        setLoadingSenders(true);
+        setSenders([]);
+        setFilteredSenders([]);
+        setTotalSenders(0);
       }
+
+      const query = {
+        LOC: activeBranch,
+        page: String(page),
+        limit: String(SENDER_PAGE_SIZE),
+        ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+      };
+
+      try {
+        const { data, total } = await getSenders(query);
+        if (requestId !== senderFetchRequestIdRef.current) return [];
+
+        const processedSenders = normalizeSenders(
+          (data || []).map((sender) => ({
+            ...sender,
+            countsLoaded: false,
+          })),
+        );
+
+        if (append) {
+          setSenders((current) =>
+            normalizeSenders([...current, ...processedSenders]),
+          );
+          setFilteredSenders((current) =>
+            normalizeSenders([...current, ...processedSenders]),
+          );
+        } else {
+          setSenders(processedSenders);
+          setFilteredSenders(processedSenders);
+        }
+        setTotalSenders(total);
+        void loadSenderCounts(
+          processedSenders
+            .map((sender) => sender.id)
+            .filter(
+              (id) =>
+                (typeof id === "string" && id.trim().length > 0) ||
+                (typeof id === "number" && Number.isSafeInteger(id)),
+            ),
+        );
+
+        return processedSenders;
+      } catch (error) {
+        console.error("Error fetching senders:", error);
+        return [];
+      } finally {
+        if (requestId === senderFetchRequestIdRef.current) {
+          if (append) {
+            loadingMoreSendersRef.current = false;
+            setLoadingMoreSenders(false);
+          } else {
+            setLoadingSenders(false);
+          }
+        }
+      }
+    },
+    [activeBranch, loadSenderCounts, searchTerm],
+  );
+
+  const refreshSender = async (senderId: string | number) => {
+    try {
+      const { data } = await getSenders({
+        LOC: activeBranch,
+        id: String(senderId),
+      });
+      const sender = data?.[0];
+      if (!sender) return null;
+
+      const [baseSender] = normalizeSenders([
+        { ...sender, countsLoaded: false },
+      ]);
+      const wasLoaded = senders.some(
+        (item) => String(item.id) === String(senderId),
+      );
+      const matchesSearch = matchesSenderSearch(baseSender, searchTerm);
+
+      setSenders((current) => {
+        const updated = current.filter(
+          (item) => String(item.id) !== String(senderId),
+        );
+        return normalizeSenders(
+          matchesSearch ? [...updated, baseSender] : updated,
+        );
+      });
+      setFilteredSenders((current) => {
+        const updated = current.filter(
+          (item) => String(item.id) !== String(senderId),
+        );
+        return normalizeSenders(
+          matchesSearch ? [...updated, baseSender] : updated,
+        );
+      });
+      if (!wasLoaded && matchesSearch) {
+        setTotalSenders((current) => current + 1);
+      }
+      const countsById = await loadSenderCounts([senderId]);
+      const counts = countsById?.[senderId];
+      const refreshedSender = counts
+        ? normalizeSenders([
+            {
+              ...baseSender,
+              ...counts,
+              countsLoaded: true,
+              countsLoadFailed: false,
+            },
+          ])[0]
+        : { ...baseSender, countsLoaded: true, countsLoadFailed: true };
+      setSelectedSender((current: SenderRecord | null) =>
+        current && String(current.id) === String(senderId)
+          ? refreshedSender
+          : current,
+      );
+      return refreshedSender;
+    } catch (error) {
+      console.error("Error refreshing sender:", error);
+      return null;
     }
-    setLoadingSenders(false);
-    return processedSenders;
   };
 
   useEffect(() => {
-    fetchSenders();
-  }, [activeBranch]);
-
-  useEffect(() => {
-    const delayDebounce = setTimeout(() => {
-      if (!searchTerm.trim()) {
-        setFilteredSenders(senders);
-      } else {
-        const lower = searchTerm.toLowerCase();
-        const filtered = senders.filter(
-          (s) =>
-            s.name?.toLowerCase().includes(lower) ||
-            s.phone?.toLowerCase().includes(lower) ||
-            getSenderAddress(s).toLowerCase().includes(lower) ||
-            String(getSenderKpayNo(s)).toLowerCase().includes(lower) ||
-            String(getSenderKpayName(s)).toLowerCase().includes(lower),
-        );
-        setFilteredSenders(filtered);
-      }
-    }, 200);
+    const delayDebounce = setTimeout(
+      () => void fetchSenders({ page: 1 }),
+      searchTerm.trim() ? 250 : 0,
+    );
     return () => clearTimeout(delayDebounce);
-  }, [searchTerm, senders]);
+  }, [fetchSenders, searchTerm]);
 
   const handleSenderClick = async (sender: any) => {
     setSelectedSender(sender);
@@ -257,36 +392,49 @@ export default function SendersDashboard() {
     setReceivedEndDate("");
     setClearedFilterDate("");
 
-    let allSenderOrders: any[] = [];
-    let from = 0;
     const step = 1000;
-    let hasMore = true;
-
-    // Data ၁၀၀၀ ထက်ပိုပါက Loop တ်ုင်း ဆွဲယူခြင်းဖြင့် 1000 Limit ကျော်လွန်စေသည်
-    while (hasMore) {
-      const { data, error } = await apiClient
+    try {
+      const { data: firstPage, count, error } = await apiClient
         .from("orders")
-        .select("*")
+        .select("*", { count: "exact" })
         .eq("sender_id", sender.id)
         .eq("is_deleted", false)
         .order("created_at", { ascending: false })
-        .range(from, from + step - 1);
+        .range(0, step - 1);
 
       if (error) {
         console.error("Error fetching orders:", error);
-        break;
+        return;
       }
 
-      if (data && data.length > 0) {
-        allSenderOrders = [...allSenderOrders, ...data];
-        if (data.length < step) hasMore = false;
-        else from += step;
-      } else {
-        hasMore = false;
+      const pageCount = Math.ceil((count ?? firstPage?.length ?? 0) / step);
+      const remainingPages = await Promise.all(
+        Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) =>
+          apiClient
+            .from("orders")
+            .select("*")
+            .eq("sender_id", sender.id)
+            .eq("is_deleted", false)
+            .order("created_at", { ascending: false })
+            .range((index + 1) * step, (index + 2) * step - 1),
+        ),
+      );
+
+      const failedPage = remainingPages.find((page) => page.error);
+      if (failedPage?.error) {
+        console.error("Error fetching orders:", failedPage.error);
+        return;
       }
+
+      setOrders([
+        ...(firstPage || []),
+        ...remainingPages.flatMap((page) => page.data || []),
+      ]);
+    } catch (error) {
+      console.error("Error fetching orders:", error);
+    } finally {
+      setLoadingOrders(false);
     }
-
-    setOrders(allSenderOrders);
   };
 
   const filteredOrders = orders.filter((order) => {
@@ -447,9 +595,9 @@ export default function SendersDashboard() {
     } else {
       setSelectedOrderIds([]);
       setIsSummaryModalOpen(false);
-      await fetchSenders();
       if (selectedSender) {
-        handleSenderClick(selectedSender);
+        const refreshedSender = await refreshSender(selectedSender.id);
+        if (refreshedSender) await handleSenderClick(refreshedSender);
       }
     }
   };
@@ -478,15 +626,19 @@ export default function SendersDashboard() {
       alert("Uncleared ပြုလုပ်ရာတွင် အမှားအယွင်းရှိခဲ့ပါသည်: " + error.message);
     } else {
       setSelectedOrderIds([]);
-      await fetchSenders();
       if (selectedSender) {
-        handleSenderClick(selectedSender);
+        const refreshedSender = await refreshSender(selectedSender.id);
+        if (refreshedSender) await handleSenderClick(refreshedSender);
       }
     }
   };
 
   // ၃။ Pop-up ထဲမှ "Excel ထုတ်မည်" ခလုတ်အတွက် Excel Export Function (Styled Version)
   const handleExportExcel = async () => {
+    const [{ default: ExcelJS }, { saveAs }] = await Promise.all([
+      import("exceljs"),
+      import("file-saver"),
+    ]);
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet("Statement Summary");
 
@@ -784,11 +936,8 @@ export default function SendersDashboard() {
       );
     }
 
-    const refreshedSenders = await fetchSenders(selectedId);
     if (selectedId) {
-      const refreshedSelected = refreshedSenders.find(
-        (sender: any) => sender.id === selectedId,
-      );
+      const refreshedSelected = await refreshSender(selectedId);
       if (refreshedSelected) {
         await handleSenderClick(refreshedSelected);
       }
@@ -903,7 +1052,7 @@ export default function SendersDashboard() {
                   ></span>
                   Senders
                   <span className="text-xs font-normal text-slate-400">
-                    ({filteredSenders.length})
+                    ({totalSenders})
                   </span>
                 </h2>
                 <button
@@ -941,7 +1090,26 @@ export default function SendersDashboard() {
             </div>
 
             {/* Sender Cards */}
-            <div className="flex-1 overflow-y-auto p-1.5 space-y-1 custom-scrollbar">
+            <div
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                const nearBottom =
+                  element.scrollHeight - element.scrollTop - element.clientHeight <
+                  80;
+                if (
+                  nearBottom &&
+                  !loadingSenders &&
+                  !loadingMoreSenders &&
+                  senders.length < totalSenders
+                ) {
+                  void fetchSenders({
+                    page: Math.floor(senders.length / SENDER_PAGE_SIZE) + 1,
+                    append: true,
+                  });
+                }
+              }}
+              className="flex-1 overflow-y-auto p-1.5 space-y-1 custom-scrollbar"
+            >
               {loadingSenders ? (
                 <div className="text-center py-8 text-slate-400 text-xs animate-pulse">
                   Loading...
@@ -966,20 +1134,35 @@ export default function SendersDashboard() {
                         {sender.name}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
-                        {sender.notDeliveredCount > 0 && (
-                          <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-[9px] font-bold border border-amber-200">
-                            {sender.notDeliveredCount} 📦
+                        {!sender.countsLoaded ? (
+                          <span className="px-1.5 py-0.5 text-slate-400 text-[9px] animate-pulse">
+                            ...
                           </span>
-                        )}
-                        {sender.hasUncleared ? (
-                          <span className="px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded text-[9px] font-bold border border-rose-200">
-                            {sender.unclearedCount} 💰
+                        ) : sender.countsLoadFailed ? (
+                          <span
+                            className="text-slate-400 text-[9px]"
+                            title="Could not load sender counts"
+                          >
+                            —
                           </span>
                         ) : (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                            title="All Cleared"
-                          ></span>
+                          <>
+                            {sender.notDeliveredCount > 0 && (
+                              <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-[9px] font-bold border border-amber-200">
+                                {sender.notDeliveredCount} 📦
+                              </span>
+                            )}
+                            {sender.hasUncleared ? (
+                              <span className="px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded text-[9px] font-bold border border-rose-200">
+                                {sender.unclearedCount} 💰
+                              </span>
+                            ) : (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-emerald-400"
+                                title="All Cleared"
+                              ></span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -991,6 +1174,11 @@ export default function SendersDashboard() {
                     </div>
                   </button>
                 ))
+              )}
+              {loadingMoreSenders && (
+                <div className="py-2 text-center text-xs text-slate-400 animate-pulse">
+                  Loading more senders...
+                </div>
               )}
             </div>
           </div>
@@ -1328,7 +1516,11 @@ export default function SendersDashboard() {
 
                 {/* ─── EXCEL-STYLE TABLE ─── */}
                 <div className="flex-1 overflow-auto custom-scrollbar">
-                  {getDisplayOrders().length > 0 || hasActiveColumnFilter ? (
+                  {loadingOrders ? (
+                    <div className="flex h-full items-center justify-center text-sm text-slate-400 animate-pulse">
+                      Loading orders...
+                    </div>
+                  ) : getDisplayOrders().length > 0 || hasActiveColumnFilter ? (
                     <>
                       <table className="min-w-[1280px] w-full border-collapse text-sm">
                         <thead>

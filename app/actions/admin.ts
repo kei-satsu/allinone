@@ -90,15 +90,20 @@ export async function getAgentCities() {
   await requireAdminAccess()
 
   const { data, error } = await supabaseAdmin
-    .from('cities')
+    .from('transit_cities')
     .select('*')
-    .order('name', { ascending: true })
 
   if (error) throw new Error(error.message)
-  return (data ?? []).map(city => ({
-    id: String(city['C.ID']),
-    name: String(city.name),
-  }))
+  return (data ?? [])
+    .map(city => {
+      const id = city.id ?? city['C.ID'] ?? city.city_id ?? city.code
+      const name = city.name ?? city.city_name
+      return id != null && name != null
+        ? { id: String(id).trim(), name: String(name).trim() }
+        : null
+    })
+    .filter((city): city is { id: string; name: string } => Boolean(city?.id && city.name))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function getAgentAccounts() {
@@ -157,14 +162,19 @@ export async function createAgentAccount(input: {
   }
 
   const { data: cities, error: cityError } = await supabaseAdmin
-    .from('cities')
+    .from('transit_cities')
     .select('*')
-    .eq('C.ID', cityId)
-    .limit(1)
 
   if (cityError) throw new Error(cityError.message)
-  const city = cities?.[0]
+  const city = (cities ?? []).find(row => {
+    const id = row.id ?? row['C.ID'] ?? row.city_id ?? row.code
+    return id != null && String(id).trim() === cityId
+  })
   if (!city) return { success: false, message: 'ရွေးချယ်ထားသော မြို့ကို မတွေ့ပါ။' }
+
+  const selectedCityId = String(
+    city.id ?? city['C.ID'] ?? city.city_id ?? city.code,
+  ).trim()
 
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
     email,
@@ -178,7 +188,7 @@ export async function createAgentAccount(input: {
 
   const { error: agentError } = await supabaseAdmin
     .from('agents')
-    .insert({ user_id: authData.user.id, city: city['C.ID'] })
+    .insert({ user_id: authData.user.id, city: selectedCityId })
 
   if (agentError) {
     const { error: cleanupError } = await supabaseAdmin.auth.admin.deleteUser(authData.user.id)
@@ -194,8 +204,99 @@ export async function createAgentAccount(input: {
   return {
     success: true,
     message: 'Agent account ကို မြို့နှင့်အတူ အောင်မြင်စွာ ဖန်တီးပြီးပါပြီ။',
-    agent: { userId: authData.user.id, email, cityId: String(city['C.ID']) },
+    agent: { userId: authData.user.id, email, cityId: selectedCityId },
   }
+}
+
+export async function updateAgentAccount(input: {
+  userId: string
+  cityId: string
+}): Promise<
+  | { success: false; message: string }
+  | { success: true; message: string; agent: { userId: string; email: string; cityId: string } }
+> {
+  await requireAdminAccess()
+
+  if (
+    !input ||
+    typeof input.userId !== 'string' ||
+    typeof input.cityId !== 'string'
+  ) {
+    return { success: false, message: 'Agent အချက်အလက်များ မမှန်ကန်ပါ။' }
+  }
+
+  const userId = input.userId.trim()
+  const cityId = input.cityId.trim()
+  if (!userId || !cityId) {
+    return { success: false, message: 'Agent နှင့် မြို့ကို ရွေးချယ်ပါ။' }
+  }
+
+  const { data: cities, error: cityError } = await supabaseAdmin
+    .from('transit_cities')
+    .select('*')
+  if (cityError) throw new Error(cityError.message)
+
+  const city = (cities ?? []).find(row => {
+    const id = row.id ?? row['C.ID'] ?? row.city_id ?? row.code
+    return id != null && String(id).trim() === cityId
+  })
+  if (!city) return { success: false, message: 'ရွေးချယ်ထားသော မြို့ကို မတွေ့ပါ။' }
+
+  const selectedCityId = String(
+    city.id ?? city['C.ID'] ?? city.city_id ?? city.code,
+  ).trim()
+
+  const { error: updateError } = await supabaseAdmin
+    .from('agents')
+    .update({ city: selectedCityId })
+    .eq('user_id', userId)
+
+  if (updateError) {
+    return { success: false, message: `Agent မြို့ ပြင်ဆင်ရာတွင် အမှားရှိပါသည်: ${updateError.message}` }
+  }
+
+  const { data: authData, error: authError } = await supabaseAdmin.auth.admin.getUserById(userId)
+  if (authError) throw new Error(authError.message)
+
+  revalidatePath('/admin/users')
+  return {
+    success: true,
+    message: 'Agent မြို့ကို အောင်မြင်စွာ ပြင်ဆင်ပြီးပါပြီ။',
+    agent: {
+      userId,
+      email: authData.user?.email || '',
+      cityId: selectedCityId,
+    },
+  }
+}
+
+export async function deleteAgentAccount(userId: string): Promise<
+  | { success: false; message: string }
+  | { success: true; message: string }
+> {
+  await requireAdminAccess()
+
+  const normalizedUserId = userId?.trim()
+  if (!normalizedUserId) {
+    return { success: false, message: 'Agent account ကို မတွေ့ပါ။' }
+  }
+
+  const { error: agentDeleteError } = await supabaseAdmin
+    .from('agents')
+    .delete()
+    .eq('user_id', normalizedUserId)
+
+  if (agentDeleteError) {
+    return { success: false, message: `Agent row ဖျက်ရာတွင် အမှားရှိပါသည်: ${agentDeleteError.message}` }
+  }
+
+  const { error: authDeleteError } = await supabaseAdmin.auth.admin.deleteUser(normalizedUserId)
+  if (authDeleteError) {
+    return { success: false, message: `Auth account ဖျက်ရာတွင် အမှားရှိပါသည်: ${authDeleteError.message}` }
+  }
+
+  revalidatePath('/admin/users')
+  return { success: true, message: 'Agent account နှင့် agents row ကို အောင်မြင်စွာ ဖျက်ပြီးပါပြီ။' }
 }
 
 export async function getCustomerAccounts() {

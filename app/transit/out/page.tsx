@@ -252,7 +252,7 @@ const start = append ? ordersRef.current.length : 0;
     const filterValue = String(value).trim();
     if (!filterValue) return;
 
-    if (['received_date', 'deliver_date', 'cleared_date', 'created_at'].includes(key)) {
+    if (['received_date', 'deliver_date', 'cleared_date', 'created_at', 'status'].includes(key)) {
       query = query.eq(key, filterValue);
     } else if (key === 'pickup_rider') {
       query = query.ilike('pickup_rider.name', `%${filterValue}%`);
@@ -414,7 +414,12 @@ const start = append ? ordersRef.current.length : 0;
  
 
   const handleFilterChange = (col: string, val: string) => {
-    setColFilters(prev => ({ ...prev, [col]: val }))
+    setColFilters(prev => ({
+      ...prev,
+      [col]: val,
+      ...(col === 'transit_age' && val ? { status: '' } : {}),
+      ...(col === 'status' && val === 'Pay-Checking' ? { transit_age: '' } : {}),
+    }))
   }
 
   const toggleColumn = (colKey: string) => {
@@ -634,6 +639,19 @@ const start = append ? ordersRef.current.length : 0;
   </select>
 </div>
 
+<button
+  type="button"
+  onClick={() => handleFilterChange('status', colFilters['status'] === 'Pay-Checking' ? '' : 'Pay-Checking')}
+  aria-pressed={colFilters['status'] === 'Pay-Checking'}
+  className={`px-3 py-1.5 rounded-md transition-all text-xs font-medium shadow-sm border ${
+    colFilters['status'] === 'Pay-Checking'
+      ? 'bg-blue-600 border-blue-600 text-white'
+      : 'bg-white border-gray-300 hover:border-blue-400 text-gray-700'
+  }`}
+>
+  Pay-Checking Only
+</button>
+
 
           {/* ── Columns Show/Hide Dropdown ── */}
 
@@ -760,6 +778,7 @@ const start = append ? ordersRef.current.length : 0;
           <option value="On Way">On Way</option>
           <option value="On Hold">On Hold</option>
           <option value="Delivered">Delivered</option>
+          <option value="Pay-Checking">Pay-Checking</option>
           <option value="Arrived">Arrived</option>
           <option value="Via-Agent">Via-Agent</option>
           <option value="In-Transit">In-Transit</option>

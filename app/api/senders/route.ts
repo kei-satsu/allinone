@@ -11,15 +11,36 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const location = searchParams.get('LOC')
+    const senderId = searchParams.get('id')
+    const page = Math.max(Number(searchParams.get('page') || '1'), 1)
+    const requestedLimit = searchParams.get('limit')
+    const limit = requestedLimit && Number.isFinite(Number(requestedLimit))
+      ? Math.min(Math.max(Number(requestedLimit), 1), 100)
+      : null
+    const search = searchParams.get('search')?.trim().replace(/[%(),"]/g, '')
     let query = supabaseServer
       .from('senders')
-      .select('id, name, phone, "Address", LOC, orders(id, status, cleared_date)')
+      .select('id, name, phone, "Address", "kpay-no", "kpay-name", LOC', { count: 'exact' })
       .order('name', { ascending: true })
+      .order('id', { ascending: true })
 
     if (location) query = query.eq('LOC', location)
-    const { data, error } = await query
+    if (senderId) query = query.eq('id', senderId)
+    if (search) {
+      const pattern = `%${search}%`
+      query = query.or(
+        `name.ilike.${pattern},phone.ilike.${pattern},"Address".ilike.${pattern},"kpay-no".ilike.${pattern},"kpay-name".ilike.${pattern}`,
+      )
+    }
+    if (limit) {
+      const from = (page - 1) * limit
+      query = query.range(from, from + limit - 1)
+    }
+
+    const { data, count, error } = await query
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ data: data || [], total: data?.length || 0 })
+
+    return NextResponse.json({ data: data || [], total: count ?? data?.length ?? 0 })
   } catch (error) {
     console.error('Senders GET error:', error)
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 })

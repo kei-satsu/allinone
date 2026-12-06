@@ -310,7 +310,8 @@ const fetchCities = async () => {
   }
 
   const getNormalizedStatus = (status: string | null | undefined) => {
-    return isDeliveredLikeStatus(status) ? 'Delivered' : String(status || '').trim() || '-'
+    const normalized = String(status || '').trim()
+    return normalized === 'Settled' ? 'Settled' : normalized || '-'
   }
 
   const activeReportData = includeTransitToYGN
@@ -628,7 +629,7 @@ if (key === 'sender_loc' || key === 'receiver_loc') {
         <span className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wide ${
           normalizedStatus === 'Delivered' ? 'bg-green-50 text-green-700 border border-green-200' : 
           normalizedStatus === 'Pending' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 
-          normalizedStatus === 'On Way' || normalizedStatus === 'On Hold' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-gray-100 text-gray-600 border border-gray-200'
+          normalizedStatus === 'On Way' || normalizedStatus === 'On Hold' || normalizedStatus === 'Settled' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-gray-100 text-gray-600 border border-gray-200'
         }`}>{normalizedStatus}</span>
       )
     }
