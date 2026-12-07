@@ -40,6 +40,7 @@ export default function PendingEntry() {
   const thumbContainerRef = useRef<HTMLDivElement>(null)
   
   const [pendingItems, setPendingItems] = useState<any[]>([])
+  const undoRestoredItemsRef = useRef(new Map<string, Record<string, unknown>>())
   const [selectedItem, setSelectedItem] = useState<any>(null)
   const selectedItemRef = useRef<any>(null)
   const [riders, setRiders] = useState<any[]>([])
@@ -527,17 +528,25 @@ const handleAddSubCity = async (subCityName?: string) => {
     .order('created_at', { ascending: true })
 
   if (!error && data) {
-    setPendingItems(data)
+    const refreshedIds = new Set(data.map((item: Record<string, unknown>) => String(item.id)))
+    for (const id of undoRestoredItemsRef.current.keys()) {
+      if (refreshedIds.has(id)) undoRestoredItemsRef.current.delete(id)
+    }
+    const restoredItems = Array.from(undoRestoredItemsRef.current.values())
+      .filter(item => String(item.branch) === String(branch))
+      .filter(item => !refreshedIds.has(String(item.id)))
+    const refreshedItems = [...restoredItems, ...data]
+    setPendingItems(refreshedItems)
     const currentSelected = selectedItemRef.current
-    if (currentSelected && !data.some((item: any) => String(item.id) === String(currentSelected.id))) {
-      if (data.length > 0) handleSelectItem(data[0], true, branch)
+    if (currentSelected && !refreshedItems.some((item: any) => String(item.id) === String(currentSelected.id))) {
+      if (refreshedItems.length > 0) handleSelectItem(refreshedItems[0], true, branch)
       else {
         selectedItemRef.current = null
         setSelectedItem(null)
       }
-    } else if (data.length > 0 && !currentSelected) {
+    } else if (refreshedItems.length > 0 && !currentSelected) {
       // 💡 3rd Parameter အနေနဲ့ branch ကို ထည့်ပေးလိုက်ပါ
-      handleSelectItem(data[0], true, branch)
+      handleSelectItem(refreshedItems[0], true, branch)
     }
   }
 }
@@ -774,11 +783,23 @@ setOcrWords([]);
   const handleUndo = async () => {
     if (processedStack.length === 0) return
     const lastId = processedStack[processedStack.length - 1]
-    setProcessedStack(prev => prev.slice(0, -1))
-    const { data, error } = await apiClient.from('orders').select('*').eq('id', lastId).single()
-    if (!error && data) {
-      setPendingItems(prev => [data, ...prev])
+    try {
+      const { data, error } = await apiClient
+        .from('orders')
+        .update({ data_status: 'pending' })
+        .eq('id', lastId)
+        .select('*')
+        .single()
+      if (error) throw error
+      if (!data) throw new Error('Undo ပြန်လုပ်မည့် order ကို ရှာမတွေ့ပါ။')
+
+      undoRestoredItemsRef.current.set(String(data.id), data)
+      setProcessedStack(prev => prev.slice(0, -1))
+      setPendingItems(prev => prev.some(item => String(item.id) === String(data.id)) ? prev : [data, ...prev])
       handleSelectItem(data)
+    } catch (error) {
+      console.error('Undo failed:', error)
+      alert(error instanceof Error ? `Undo မအောင်မြင်ပါ: ${error.message}` : 'Undo မအောင်မြင်ပါ။')
     }
   }
 
@@ -1059,22 +1080,45 @@ if (updatedPending.length > 0) {
     setPosition({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y })
   }
   const handleMouseUpOrLeave = () => setIsDragging(false)
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return
+    const touch = e.touches[0]
+    setIsDragging(true)
+    setDragStart({ x: touch.clientX - position.x, y: touch.clientY - position.y })
+  }
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!isDragging || e.touches.length !== 1) return
+    const touch = e.touches[0]
+    setPosition({ x: touch.clientX - dragStart.x, y: touch.clientY - dragStart.y })
+  }
+  const handlePreviousItem = () => {
+    if (pendingItems.length === 0) return
+    const currentIndex = pendingItems.findIndex(item => item.id === selectedItem?.id)
+    const previousIndex = currentIndex <= 0 ? pendingItems.length - 1 : currentIndex - 1
+    handleSelectItem(pendingItems[previousIndex])
+  }
+  const handleNextItem = () => {
+    if (pendingItems.length === 0) return
+    const currentIndex = pendingItems.findIndex(item => item.id === selectedItem?.id)
+    const nextIndex = currentIndex < 0 || currentIndex >= pendingItems.length - 1 ? 0 : currentIndex + 1
+    handleSelectItem(pendingItems[nextIndex])
+  }
 
-  const winInput = "w-full px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-gray-800 text-sm placeholder-gray-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all shadow-sm"
-  const winSelect = "w-full px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-gray-800 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all appearance-none bg-no-repeat bg-[length:0.75rem_auto] bg-[right_1rem_center] cursor-pointer shadow-sm"
-  const labelStyle = "block text-gray-600 font-semibold mb-0.5 uppercase text-[11px] tracking-wide"
+  const winInput = "w-full min-h-11 px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-base sm:text-sm sm:min-h-0 sm:py-1.5 text-gray-800 placeholder-gray-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all shadow-sm"
+  const winSelect = "w-full min-h-11 px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-base sm:text-sm sm:min-h-0 sm:py-1.5 text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all appearance-none bg-no-repeat bg-[length:0.75rem_auto] bg-[right_1rem_center] cursor-pointer shadow-sm"
+  const labelStyle = "block text-gray-600 font-semibold mb-1 sm:mb-0.5 uppercase text-[12px] sm:text-[11px] tracking-wide"
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#f3f3f3] text-sm text-gray-800 antialiased font-[system-ui,-apple-system,BlinkMacSystemFont,'Segoe_UI',sans-serif] select-none">
       
       {/* Header */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5">
+      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2 py-2 shadow-sm sm:gap-3 sm:px-5 sm:py-3">
         <div className="flex items-center gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="hidden h-9 w-1 rounded-full bg-gradient-to-b from-orange-500 to-amber-400 sm:block" />
             <div className="min-w-0">
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-orange-600">Order Processing</p>
-              <h1 className="truncate text-sm font-bold uppercase tracking-wide text-slate-900 sm:text-base">Pending Data Entry</h1>
+              <h1 className="max-w-[170px] truncate text-sm font-bold uppercase tracking-wide text-slate-900 sm:max-w-none sm:text-base">Pending Data Entry</h1>
             </div>
           </div>
           <button
@@ -1099,7 +1143,7 @@ if (updatedPending.length > 0) {
         {/* Left panel: Image + thumbnail strip */}
         <div 
           style={{ width: isMobile ? '100%' : `${leftWidth}px` }}
-          className="relative flex h-[42vh] min-h-[240px] w-full shrink-0 flex-col overflow-hidden border-b border-slate-700 bg-slate-950 lg:h-full lg:min-h-0 lg:border-b-0 lg:border-r"
+          className="relative flex h-[34vh] min-h-[210px] w-full shrink-0 flex-col overflow-hidden border-b border-slate-700 bg-slate-950 lg:h-full lg:min-h-0 lg:border-b-0 lg:border-r"
         >
           {selectedItem ? (
             <>
@@ -1124,7 +1168,7 @@ if (updatedPending.length > 0) {
 <div className="flex-1 overflow-y-auto pb-4 pr-1 scrollbar-thin">
   
   {/* 💡 ၂။ အတွင်းဘက်တွင် Grid Layout ချရန်အတွက် သီးသန့် Div တစ်ခု ထပ်မံပတ်ပေးလိုက်ပါ */}
-  <div className="grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
     
     {pendingItems.map((item, idx) => (
       <div
@@ -1178,10 +1222,14 @@ if (updatedPending.length > 0) {
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUpOrLeave}
                 onMouseLeave={handleMouseUpOrLeave}
+                onTouchStart={handleTouchStart}
+                onTouchMove={handleTouchMove}
+                onTouchEnd={handleMouseUpOrLeave}
+                onTouchCancel={handleMouseUpOrLeave}
               >
                 {/* Image Control Bar */}
                 <div 
-                  className="absolute top-4 left-1/2 transform -translate-x-1/2 bg-gray-950/80 backdrop-blur-xl px-3 py-1.5 rounded-2xl flex items-center gap-2 border border-white/10 shadow-2xl z-20 transition-all duration-300"
+                  className="absolute top-2 left-1/2 z-20 flex max-w-[calc(100%-12px)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-gray-950/85 px-2 py-1 shadow-2xl backdrop-blur-xl transition-all duration-300 sm:top-4 sm:gap-2 sm:px-3 sm:py-1.5"
                   onMouseDown={e => e.stopPropagation()}
                 >
                   <button
@@ -1273,7 +1321,7 @@ if (updatedPending.length > 0) {
         height: target.naturalHeight
       });
     }}
-    className="max-w-full max-h-[75vh] object-contain shadow-2xl pointer-events-auto select-none"
+    className="max-h-[32vh] max-w-full object-contain shadow-2xl pointer-events-auto select-none lg:max-h-[75vh]"
   />
 
   {/* ✨ Google Lens Style Interactive OCR Text Overlay Layer */}
@@ -1316,6 +1364,32 @@ if (updatedPending.length > 0) {
                   Zoom: {Math.round(zoomScale * 100)}%
                 </div>
               </div>
+              {pendingItems.length > 1 && (
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 z-30 flex -translate-y-1/2 items-center justify-between px-2">
+                  <button
+                    type="button"
+                    onClick={handlePreviousItem}
+                    onMouseDown={e => e.stopPropagation()}
+                    className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white shadow-lg backdrop-blur-sm transition active:scale-95"
+                    aria-label="Previous voucher"
+                  >
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextItem}
+                    onMouseDown={e => e.stopPropagation()}
+                    className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white shadow-lg backdrop-blur-sm transition active:scale-95"
+                    aria-label="Next voucher"
+                  >
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                </div>
+              )}
               
               {/* Bottom Strip Zone with Expand Grid Trigger */}
               <div 
@@ -1390,8 +1464,8 @@ if (updatedPending.length > 0) {
         />
 
         {/* Right panel: Form */}
-<div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-slate-50/70 p-2 custom-scrollbar sm:p-3">
-  <form onSubmit={handleSubmit} className="mx-auto w-full max-w-[1600px] space-y-3">
+<div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-slate-50/70 p-2 pb-28 custom-scrollbar sm:p-3 sm:pb-3">
+  <form onSubmit={handleSubmit} className="mx-auto w-full max-w-[1600px] space-y-3 pb-3">
     
     {(selectedItem?.uploader_note || selectedBarcode) && (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1952,7 +2026,7 @@ if (updatedPending.length > 0) {
           />
         </div>
 
-        <div className="pt-2">
+        <div className="sticky bottom-2 z-20 -mx-1 pt-2">
           <button 
             type="submit" 
             disabled={!selectedItem || loading}
