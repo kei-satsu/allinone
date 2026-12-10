@@ -93,6 +93,7 @@ export default function EditOrderModal({ isOpen, onClose, orderData, onSaveSucce
     deliver_date: '',
     note: '',
     cleared_date: '',
+    refund_date: '',
     branch: '',
     image_url: '',
     remark: '',
@@ -146,6 +147,7 @@ export default function EditOrderModal({ isOpen, onClose, orderData, onSaveSucce
         deliver_date: orderData.deliver_date || '',
         note: orderData.note || '',
         cleared_date: orderData.cleared_date || '',
+        refund_date: orderData.refund_date || '',
         branch: orderData.branch || '',
         image_url: orderData.image_url || '',
         remark: orderData.remark || '',
@@ -455,6 +457,9 @@ export default function EditOrderModal({ isOpen, onClose, orderData, onSaveSucce
     if ((orderData?.status || 'At Office') !== (formData.status || 'At Office')) {
       changes.push(`📦 Status: "${orderData?.status || 'At Office'}" ➔ "${formData.status}"`);
     }
+    if ((orderData?.refund_date || '') !== (formData.refund_date || '')) {
+      changes.push(`📅 Refund Date: "${orderData?.refund_date || 'N/A'}" ➔ "${formData.refund_date || 'N/A'}"`);
+    }
 
     if (changes.length === 0) {
       changes.push("ℹ️ Transit or order info updated");
@@ -480,6 +485,7 @@ export default function EditOrderModal({ isOpen, onClose, orderData, onSaveSucce
       agent_fee: Number(formData.agent_fee) || 0,
       deliver_date: formData.deliver_date || null,
       cleared_date: formData.cleared_date || null,
+      refund_date: formData.refund_date || null,
       transit_date: activeLeg?.transit_date || null,
       transit_to: activeLeg?.transit_to || null,
       transit: updatedTransitList, // Correct multi-leg JSON array
@@ -1005,6 +1011,26 @@ export default function EditOrderModal({ isOpen, onClose, orderData, onSaveSucce
                   onChange={e => setFormData({...formData, cleared_date: e.target.value})} 
                   className={`${winInput} font-mono`} 
                 />
+              </div>
+              <div className="mt-3">
+                <label className={labelStyle}>Refund Date</label>
+                <div className="flex gap-2">
+                  <input
+                    type="date"
+                    value={formData.refund_date || ''}
+                    onChange={e => setFormData({...formData, refund_date: e.target.value})}
+                    className={`${winInput} font-mono`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setFormData({...formData, refund_date: ''})}
+                    disabled={!formData.refund_date}
+                    className="shrink-0 rounded-lg border border-gray-300 px-3 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-label="Clear refund date"
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
             </div>
 
