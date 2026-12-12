@@ -50,6 +50,7 @@ export default function DailyReport() {
   const [submitting, setSubmitting] = useState(false);
   const [handovers, setHandovers] = useState<any[]>([]);
   const [settling, setSettling] = useState(false);
+  const [delivering, setDelivering] = useState(false);
 
   // Mobile တွင် Workspace နှင့် Summary ကို page ခွဲပြသရန် state
   const [mobilePage, setMobilePage] = useState<"workspace" | "summary">(
@@ -448,6 +449,42 @@ export default function DailyReport() {
       setSelectedIds((prev) => [...prev, id]);
     } else {
       setSelectedIds((prev) => prev.filter((itemId) => itemId !== id));
+    }
+  };
+
+  const handleMarkSelectedDelivered = async () => {
+    if (selectedIds.length === 0) return;
+    if (
+      !confirm(
+        "ရွေးချယ်ထားသော မှတ်တမ်းများကို Delivered အဖြစ် အတည်ပြုပါသလား?",
+      )
+    )
+      return;
+
+    try {
+      setDelivering(true);
+      const idsForQuery = selectedIds.map((id) =>
+        isNaN(Number(id)) ? id : Number(id),
+      );
+      const { error } = await apiClient
+        .from("orders")
+        .update({ status: "Delivered" })
+        .in("id", idsForQuery);
+      if (error) throw error;
+
+      alert("ရွေးချယ်ထားသော မှတ်တမ်းများအား Delivered ဖြစ်စေပြီးပါပြီ။");
+      setSelectedIds([]);
+      fetchData(userBranch, selectedDate);
+    } catch (err) {
+      const errorMessage =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" && err !== null && "message" in err
+            ? String(err.message)
+            : String(err);
+      alert("Error: " + errorMessage);
+    } finally {
+      setDelivering(false);
     }
   };
 
@@ -2413,12 +2450,20 @@ export default function DailyReport() {
                         setSettling(false);
                       }
                     }}
-                    disabled={settling}
+                    disabled={settling || delivering}
                     className="px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-md text-xs font-semibold shadow-sm disabled:opacity-50"
                   >
                     {settling ? "Settling..." : "Mark Settled"}
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedDelivered}
+                  disabled={settling || delivering}
+                  className="ml-2 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {delivering ? "Delivering..." : "Make Delivered"}
+                </button>
               </div>
             </div>
           )}
@@ -2702,7 +2747,7 @@ export default function DailyReport() {
                   {grandTotal.toLocaleString()} Ks
                 </span>
               </div>
-              <div className="grid grid-cols-[auto_1fr] gap-2">
+              <div className="grid grid-cols-[auto_1fr_1fr] gap-2">
                 <button
                   type="button"
                   onClick={() => setSelectedIds([])}
@@ -2741,10 +2786,18 @@ export default function DailyReport() {
                       setSettling(false);
                     }
                   }}
-                  disabled={settling}
+                  disabled={settling || delivering}
                   className="min-h-10 rounded-lg bg-orange-600 px-3 text-xs font-bold text-white shadow-sm active:bg-orange-700 disabled:opacity-50"
                 >
                   {settling ? "Settling..." : "Mark Settled"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedDelivered}
+                  disabled={settling || delivering}
+                  className="min-h-10 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shadow-sm active:bg-emerald-700 disabled:opacity-50"
+                >
+                  {delivering ? "Delivering..." : "Make Delivered"}
                 </button>
               </div>
             </div>

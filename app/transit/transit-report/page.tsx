@@ -51,6 +51,8 @@ export default function DailyReport() {
   const [loading, setLoading] = useState(false)
   const [userBranch, setUserBranch] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
+  const [settling, setSettling] = useState(false)
+  const [delivering, setDelivering] = useState(false)
   const [handovers, setHandovers] = useState<any[]>([])
   
   // Mobile ပေါ်မှာ Summary ကတ်တွေကို ပိတ်/ဖွင့် လုပ်ဖို့ State (ဖုန်းမှာ နေရာမရှုပ်အောင် ပုံမှန်ကို Hidden ထားပါမည်)
@@ -161,6 +163,68 @@ export default function DailyReport() {
 
   const handleSelectAll = (checked: boolean) => {
     setSelectedIds(checked ? filteredOrders.map((order) => order.id) : [])
+  }
+
+  const handleMarkSelectedSettled = async () => {
+    if (selectedIds.length === 0) return
+    if (!confirm('ရွေးချယ်ထားသော မှတ်တမ်းများကို Settled အဖြစ် အတည်ပြုပါသလား?')) return
+
+    try {
+      setSettling(true)
+      const idsForQuery = selectedIds.map((id) =>
+        isNaN(Number(id)) ? id : Number(id),
+      )
+      const { error } = await apiClient
+        .from('orders')
+        .update({ status: 'Settled' })
+        .in('id', idsForQuery)
+      if (error) throw error
+
+      alert('ရွေးချယ်ထားသော မှတ်တမ်းများအား Settled ဖြစ်စေပြီးပါပြီ။')
+      setSelectedIds([])
+      fetchData(userBranch, selectedDate)
+    } catch (err) {
+      const errorMessage =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String(err.message)
+            : String(err)
+      alert('Error: ' + errorMessage)
+    } finally {
+      setSettling(false)
+    }
+  }
+
+  const handleMarkSelectedDelivered = async () => {
+    if (selectedIds.length === 0) return
+    if (!confirm('ရွေးချယ်ထားသော မှတ်တမ်းများကို Delivered အဖြစ် အတည်ပြုပါသလား?')) return
+
+    try {
+      setDelivering(true)
+      const idsForQuery = selectedIds.map((id) =>
+        isNaN(Number(id)) ? id : Number(id),
+      )
+      const { error } = await apiClient
+        .from('orders')
+        .update({ status: 'Delivered' })
+        .in('id', idsForQuery)
+      if (error) throw error
+
+      alert('ရွေးချယ်ထားသော မှတ်တမ်းများအား Delivered ဖြစ်စေပြီးပါပြီ။')
+      setSelectedIds([])
+      fetchData(userBranch, selectedDate)
+    } catch (err) {
+      const errorMessage =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String(err.message)
+            : String(err)
+      alert('Error: ' + errorMessage)
+    } finally {
+      setDelivering(false)
+    }
   }
 
   useEffect(() => {
@@ -1459,6 +1523,22 @@ const rows = allCities.map(city => {
                   <span className="text-[9px] font-black uppercase tracking-wider text-orange-600">Net Total Amount</span>
                   <span className="text-[12px] font-black text-orange-600">{grandTotal.toLocaleString()} Ks</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedSettled}
+                  disabled={settling || delivering}
+                  className="rounded-md bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-orange-700 disabled:opacity-50"
+                >
+                  {settling ? 'Settling...' : 'Mark Settled'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedDelivered}
+                  disabled={settling || delivering}
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {delivering ? 'Delivering...' : 'Make Delivered'}
+                </button>
               </div>
             </div>
           )}
@@ -1578,6 +1658,22 @@ const rows = allCities.map(city => {
                   <span className="block text-[8px] font-bold uppercase text-orange-600">Net Total</span>
                   <span className="font-black text-orange-600">{grandTotal.toLocaleString()} Ks</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedSettled}
+                  disabled={settling || delivering}
+                  className="col-span-3 min-h-10 rounded-lg bg-orange-600 px-3 text-xs font-bold text-white shadow-sm active:bg-orange-700 disabled:opacity-50"
+                >
+                  {settling ? 'Settling...' : 'Mark Settled'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMarkSelectedDelivered}
+                  disabled={settling || delivering}
+                  className="col-span-3 min-h-10 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white shadow-sm active:bg-emerald-700 disabled:opacity-50"
+                >
+                  {delivering ? 'Delivering...' : 'Make Delivered'}
+                </button>
               </div>
             </div>
           )}
