@@ -30,6 +30,7 @@ async function updatePendingEntryOrder(orderId: string | number, order: Record<s
 export default function PendingEntry() {
   const router = useRouter()
   const senderInputRef = useRef<HTMLInputElement>(null)
+  const barcodeSearchInputRef = useRef<HTMLInputElement>(null)
   const receiverNameRef = useRef<HTMLInputElement>(null)
   const receiverCitySelectRef = useRef<HTMLSelectElement>(null)
   const subCitySelectRef = useRef<HTMLInputElement>(null)
@@ -43,6 +44,8 @@ export default function PendingEntry() {
   const undoRestoredItemsRef = useRef(new Map<string, Record<string, unknown>>())
   const [selectedItem, setSelectedItem] = useState<any>(null)
   const selectedItemRef = useRef<any>(null)
+  const [barcodeSearch, setBarcodeSearch] = useState('')
+  const [barcodeSearchError, setBarcodeSearchError] = useState('')
   const [riders, setRiders] = useState<any[]>([])
   const [senders, setSenders] = useState<any[]>([])
   const [selectedSenderId, setSelectedSenderId] = useState<string>('')
@@ -608,12 +611,14 @@ const handleAddSubCity = async (subCityName?: string) => {
         return
       }
 
+      if ((e.target as HTMLElement).closest('#pending-barcode-search-form')) return
+
       if (e.key === 'Enter') {
         // အကယ်၍ Textarea ထဲမှာ စာရိုက်နေလို့ Line Break ဆင်းချင်တာမျိုးဆိုရင်တော့ Enter ကို ခွင့်ပြုမယ်
         if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
 
         // Form ထဲက "Update & Next" Submit ခလုတ်ကို လှမ်းရှာမယ်
-        const submitButton = document.querySelector('button[type=\"submit\"]') as HTMLButtonElement;
+        const submitButton = document.querySelector('#pending-entry-form button[type=\"submit\"]') as HTMLButtonElement;
         
         if (submitButton && !submitButton.disabled) {
           e.preventDefault();   // Enter ရဲ့ ပုံမှန်အလုပ်လုပ်ပုံကို ခေတ္တပိတ်မယ်
@@ -1103,6 +1108,27 @@ if (updatedPending.length > 0) {
     const nextIndex = currentIndex < 0 || currentIndex >= pendingItems.length - 1 ? 0 : currentIndex + 1
     handleSelectItem(pendingItems[nextIndex])
   }
+  const handleBarcodeSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const query = barcodeSearch.trim().toLocaleLowerCase()
+    if (!query) return
+
+    const matchedItem = pendingItems.find(item =>
+      [item.barcode, item.item_id, item.id].some(
+        value => String(value ?? '').trim().toLocaleLowerCase() === query,
+      ),
+    )
+
+    if (!matchedItem) {
+      setBarcodeSearchError('ဒီ Barcode No. ဖြင့် အထုတ်ကို စာရင်းထဲတွင် မတွေ့ပါ။')
+      barcodeSearchInputRef.current?.focus()
+      return
+    }
+
+    setBarcodeSearchError('')
+    setIsThumbGridOpen(false)
+    handleSelectItem(matchedItem)
+  }
 
   const winInput = "w-full min-h-11 px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-base sm:text-sm sm:min-h-0 sm:py-1.5 text-gray-800 placeholder-gray-400 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all shadow-sm"
   const winSelect = "w-full min-h-11 px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-base sm:text-sm sm:min-h-0 sm:py-1.5 text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100 transition-all appearance-none bg-no-repeat bg-[length:0.75rem_auto] bg-[right_1rem_center] cursor-pointer shadow-sm"
@@ -1112,7 +1138,7 @@ if (updatedPending.length > 0) {
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#f3f3f3] text-sm text-gray-800 antialiased font-[system-ui,-apple-system,BlinkMacSystemFont,'Segoe_UI',sans-serif] select-none">
       
       {/* Header */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2 py-2 shadow-sm sm:gap-3 sm:px-5 sm:py-3">
+      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2 py-2 shadow-sm sm:gap-3 sm:px-5 sm:py-3">
         <div className="flex items-center gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="hidden h-9 w-1 rounded-full bg-gradient-to-b from-orange-500 to-amber-400 sm:block" />
@@ -1131,6 +1157,38 @@ if (updatedPending.length > 0) {
             <span className="hidden sm:inline">Undo</span>
           </button>
         </div>
+        <form id="pending-barcode-search-form" onSubmit={handleBarcodeSearch} className="order-3 w-full sm:order-none sm:max-w-sm sm:flex-1">
+          <label htmlFor="pending-barcode-search" className="sr-only">Barcode No. ဖြင့် အထုတ်ရှာရန်</label>
+          <div className="flex gap-1.5">
+            <input
+              ref={barcodeSearchInputRef}
+              id="pending-barcode-search"
+              type="search"
+              value={barcodeSearch}
+              onChange={event => {
+                setBarcodeSearch(event.target.value)
+                setBarcodeSearchError('')
+              }}
+              aria-invalid={Boolean(barcodeSearchError)}
+              aria-describedby={barcodeSearchError ? 'pending-barcode-search-error' : undefined}
+              placeholder="Barcode No. ရိုက်ထည့်ပါ"
+              autoComplete="off"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+            />
+            <button
+              type="submit"
+              disabled={!barcodeSearch.trim()}
+              className="h-9 shrink-0 rounded-lg bg-orange-500 px-3 text-xs font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              ရှာရန်
+            </button>
+          </div>
+          {barcodeSearchError && (
+            <p id="pending-barcode-search-error" role="alert" className="mt-1 text-xs text-rose-600">
+              {barcodeSearchError}
+            </p>
+          )}
+        </form>
         <div className="flex shrink-0 items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5">
           <span className="h-2 w-2 rounded-full bg-orange-500" />
           <span className="font-mono text-xs font-bold text-orange-800">{pendingItems.length} <span className="hidden sm:inline">ITEMS</span></span>
@@ -1312,6 +1370,9 @@ if (updatedPending.length > 0) {
   <img 
     src={getCloudinaryUrl(selectedItem.image_url, CLOUDINARY_TRANSFORMS.main)} 
     alt="Voucher" 
+    loading="eager"
+    fetchPriority="high"
+    decoding="async"
     draggable={false} 
     onLoad={(e) => {
       // ပုံရဲ့ မူလ Resolution အစစ်ကို ရယူခြင်း
@@ -1432,6 +1493,7 @@ if (updatedPending.length > 0) {
         <img 
         src={getCloudinaryUrl(item.image_url, CLOUDINARY_TRANSFORMS.thumbnail)} 
         loading="lazy"
+        fetchPriority="low"
         decoding="async"
         alt="thumb" 
         className="w-full h-full object-cover select-none pointer-events-none" 
@@ -1465,7 +1527,7 @@ if (updatedPending.length > 0) {
 
         {/* Right panel: Form */}
 <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-slate-50/70 p-2 pb-28 custom-scrollbar sm:p-3 sm:pb-3">
-  <form onSubmit={handleSubmit} className="mx-auto w-full max-w-[1600px] space-y-3 pb-3">
+  <form id="pending-entry-form" onSubmit={handleSubmit} className="mx-auto w-full max-w-[1600px] space-y-3 pb-3">
     
     {(selectedItem?.uploader_note || selectedBarcode) && (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
